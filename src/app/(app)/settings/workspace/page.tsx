@@ -2,11 +2,14 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 import { ListSkeleton } from "@/components/patterns/detail-skeleton"
 import { getOrganization } from "@/modules/organization/queries"
+import { connection } from "next/server"
 import { WorkspaceSettingsView, type OrgSettings } from "./view"
 
 export const metadata: Metadata = { title: "Workspace settings" }
 
 async function Data() {
+  // Per-request data: never prerender at build time.
+  await connection()
   const org = await getOrganization()
   return (
     <WorkspaceSettingsView

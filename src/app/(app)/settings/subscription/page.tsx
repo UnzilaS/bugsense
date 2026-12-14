@@ -3,6 +3,7 @@ import { Suspense } from "react"
 import { DashboardSkeleton } from "@/components/patterns/detail-skeleton"
 import { getBilling } from "@/modules/billing/queries"
 import { AppError } from "@/core/errors"
+import { connection } from "next/server"
 import { SubscriptionView, type Billing } from "./view"
 
 export const metadata: Metadata = { title: "Subscription" }
@@ -18,6 +19,8 @@ async function loadBilling(): Promise<Billing | null> {
 }
 
 async function Data() {
+  // Per-request data: never prerender at build time.
+  await connection()
   return <SubscriptionView billing={await loadBilling()} />
 }
 

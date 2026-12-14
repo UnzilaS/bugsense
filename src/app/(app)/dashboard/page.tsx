@@ -4,11 +4,14 @@ import { DashboardSkeleton } from "@/components/patterns/detail-skeleton"
 import { getOrgDashboard, getProjectAnalytics } from "@/modules/analytics/queries"
 import { listActivity } from "@/modules/activity/queries"
 import { loadRequirements, loadTestPlans } from "../_data/map"
+import { connection } from "next/server"
 import { DashboardView, type DashboardData } from "./view"
 
 export const metadata: Metadata = { title: "Dashboard" }
 
 async function Data() {
+  // Per-request data: never prerender at build time.
+  await connection()
   const org = await getOrgDashboard()
   const active = org.projects.filter((p) => p.status === "ACTIVE")
   const [analytics, activity, plans, requirements] = await Promise.all([

@@ -3,6 +3,7 @@ import { Suspense } from "react"
 import { ListSkeleton } from "@/components/patterns/detail-skeleton"
 import { listTestRuns } from "@/modules/test-runs/queries"
 import { acrossProjects } from "../../_data/map"
+import { connection } from "next/server"
 import { ExecutionReportsView, type RunRow } from "./view"
 
 export const metadata: Metadata = { title: "Execution reports" }
@@ -10,6 +11,8 @@ export const metadata: Metadata = { title: "Execution reports" }
 type Search = Promise<{ open?: string }>
 
 async function Data({ searchParams }: { searchParams: Search }) {
+  // Per-request data: never prerender at build time.
+  await connection()
   const [{ open }, rows] = await Promise.all([searchParams, acrossProjects((k) => listTestRuns(k, { limit: 100 }))])
   const runs: RunRow[] = rows.map(({ project, item: r }) => ({
     id: r.id,

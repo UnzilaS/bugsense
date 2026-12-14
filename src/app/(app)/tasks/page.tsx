@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 import { ListSkeleton } from "@/components/patterns/detail-skeleton"
 import { getMyTasks } from "@/modules/tasks/queries"
+import { connection } from "next/server"
 import { TasksView, type MyTask } from "./view"
 
 export const metadata: Metadata = { title: "My tasks" }
@@ -16,6 +17,8 @@ function hrefFor(t: Awaited<ReturnType<typeof getMyTasks>>["items"][number]) {
 }
 
 async function Data() {
+  // Per-request data: never prerender at build time.
+  await connection()
   const { items } = await getMyTasks()
   const tasks: MyTask[] = items.map((t) => ({
     id: `${t.kind}:${t.id}`,

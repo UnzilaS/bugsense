@@ -8,6 +8,7 @@ import { getUsageSummary } from "@/modules/ai/queries"
 import { listNotifications } from "@/modules/notifications/queries"
 import { NotificationsProvider, type AppNotification } from "@/hooks/use-notifications"
 import { AppError } from "@/core/errors"
+import { connection } from "next/server"
 
 async function loadWorkspace(): Promise<{ ws: Workspace; notifications: AppNotification[] }> {
   const [shell, members, projects, notes] = await Promise.all([getShellContext(), listMembers(), listProjects({ limit: 200 }), listNotifications({ limit: 100 })])
@@ -50,6 +51,7 @@ async function loadWorkspace(): Promise<{ ws: Workspace; notifications: AppNotif
 }
 
 async function WorkspaceLoader({ children }: { children: React.ReactNode }) {
+  await connection()
   let data: Awaited<ReturnType<typeof loadWorkspace>>
   try {
     data = await loadWorkspace()

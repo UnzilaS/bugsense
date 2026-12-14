@@ -4,6 +4,7 @@ import { ListSkeleton } from "@/components/patterns/detail-skeleton"
 import { getTestRun, listTestRuns } from "@/modules/test-runs/queries"
 import { AppError } from "@/core/errors"
 import { acrossProjects } from "../_data/map"
+import { connection } from "next/server"
 import { TestExecutionView, type RunDetail, type RunOption } from "./view"
 
 export const metadata: Metadata = { title: "Test execution" }
@@ -20,6 +21,8 @@ async function loadRun(id: string): Promise<RunDetail | null> {
 }
 
 async function Data({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // Per-request data: never prerender at build time.
+  await connection()
   const sp = await searchParams
   const runParam = typeof sp.run === "string" ? sp.run : undefined
   const caseParam = typeof sp.case === "string" ? sp.case.toUpperCase() : undefined

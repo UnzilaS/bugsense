@@ -4,11 +4,14 @@ import { ListSkeleton } from "@/components/patterns/detail-skeleton"
 import { listSuites } from "@/modules/regression/queries"
 import { acrossProjects, lower } from "../_data/map"
 import type { RegressionSuite } from "../_data/types"
+import { connection } from "next/server"
 import { RegressionView } from "./view"
 
 export const metadata: Metadata = { title: "Regression testing" }
 
 async function Data() {
+  // Per-request data: never prerender at build time.
+  await connection()
   const rows = await acrossProjects((k) => listSuites(k, { limit: 200 }))
   const suites: RegressionSuite[] = rows.map(({ project, item: s }) => ({
     id: s.id,

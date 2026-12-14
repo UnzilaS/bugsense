@@ -2,11 +2,14 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 import { CardGridSkeleton } from "@/components/patterns/detail-skeleton"
 import { listIntegrations } from "@/modules/integrations/queries"
+import { connection } from "next/server"
 import { IntegrationsView, type IntegrationRow } from "./view"
 
 export const metadata: Metadata = { title: "Integrations" }
 
 async function Data() {
+  // Per-request data: never prerender at build time.
+  await connection()
   const { items, canManage } = await listIntegrations()
   const rows: IntegrationRow[] = items.map((i) => ({
     id: i.id,
