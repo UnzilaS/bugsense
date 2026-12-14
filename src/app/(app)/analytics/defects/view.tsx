@@ -3,42 +3,75 @@
 import * as React from "react"
 import Link from "next/link"
 import { toast } from "sonner"
-import { Bug, Timer, RotateCcw, ShieldAlert } from "lucide-react"
+import { Bug, Timer, CircleDot, ShieldAlert } from "lucide-react"
 
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageHeader, StatCard, UserAvatar } from "@/components/patterns/primitives"
 import { AnalyticsToolbar } from "@/components/patterns/analytics-toolbar"
-import { ChartSkeleton, useSimulatedLoading } from "@/components/patterns/feedback"
+import { EmptyState } from "@/components/patterns/feedback"
 import { BarChart, DonutChart, Heatmap, HBarList, Legend } from "@/components/charts/charts"
-import { defectTrend, defectSeverity, moduleHeat, defects, userById } from "@/mocks/data"
+import { usePeople } from "@/components/shell/workspace"
 import { downloadCsv } from "@/lib/download"
+import type { AnalyticsData } from "../_lib/load"
+import { dayLabel, mttrDays, scope } from "../_lib/agg"
 
-const rootCauses = [
-  { name: "Logic error", value: 41, color: "var(--chart-1)" },
-  { name: "Missing validation", value: 27, color: "var(--chart-2)" },
-  { name: "Integration", value: 18, color: "var(--chart-3)" },
-  { name: "Config / env", value: 9, color: "var(--chart-4)" },
-  { name: "UI regression", value: 5, color: "var(--chart-5)" },
+type D = { key: string; project: string; title: string; severity: string; status: string; module: string; assignee: string; ageDays: number }
+
+const CLOSED = ["verified", "closed", "wont_fix", "duplicate"]
+const severities = [
+  { id: "blocker", label: "Blocker", color: "var(--chart-5)" },
+  { id: "critical", label: "Critical", color: "var(--danger)" },
+  { id: "major", label: "Major", color: "var(--warning)" },
+  { id: "minor", label: "Minor", color: "var(--info)" },
+  { id: "trivial", label: "Trivial", color: "var(--border-strong)" },
 ]
+const statusLabel = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())
 
-export function DefectAnalyticsView() {
-  const loading = useSimulatedLoading()
+export function DefectAnalyticsView({ data, defects }: { data: AnalyticsData; defects: D[] }) {
+  const person = usePeople()
   const [range, setRange] = React.useState("12w")
   const [project, setProject] = React.useState("all")
-  const [heatMetric, setHeatMetric] = React.useState<"count" | "density">("count")
-  const weeks = range === "4w" ? 4 : range === "8w" ? 8 : 12
-  const trend = defectTrend.slice(-weeks)
+  const weeks = Number(range.replace("w", ""))
+  const scopedProjects = scope(data, project)
   const scoped = defects.filter((d) => project === "all" || d.project === project)
-  const open = scoped.filter((d) => !["resolved", "closed"].includes(d.status))
+  const open = scoped.filter((d) => !CLOSED.includes(d.status) && d.status !== "resolved")
 
+  // Weekly opened vs closed, from the daily trend.
+  const trend = React.useMemo(() => {
+    const days = new Map<string, { opened: number; closed: number }>()
+    for (const p of scopedProjects)
+      for (const t of p.analytics.defectTrend) {
+        const r = days.get(t.day) ?? { opened: 0, closed: 0 }
+        r.opened += t.opened
+        r.closed += t.closed
+        days.set(t.day, r)
+      }
+    const sorted = [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-weeks * 7)
+    const out: { label: string; opened: number; closed: number }[] = []
+    for (let i = 0; i < sorted.length; i += 7) {
+      const chunk = sorted.slice(i, i + 7)
+      out.push({ label: dayLabel(chunk[0][0]), opened: chunk.reduce((a, [, v]) => a + v.opened, 0), closed: chunk.reduce((a, [, v]) => a + v.closed, 0) })
+    }
+    return out
+  }, [scopedProjects, weeks])
+  const openedInRange = trend.reduce((a, t) => a + t.opened, 0)
+  const closedInRange = trend.reduce((a, t) => a + t.closed, 0)
+  const mttr = mttrDays(scopedProjects)
+
+  const bySeverity = severities.map((s) => ({ ...s, value: open.filter((d) => d.severity === s.id).length })).filter((s) => s.value > 0)
+  const modules = Object.entries(open.reduce<Record<string, number>>((a, d) => ({ ...a, [d.module || "Unassigned"]: (a[d.module || "Unassigned"] ?? 0) + 1 }), {}))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([m]) => m)
+  const byStatus = Object.entries(scoped.reduce<Record<string, number>>((a, d) => ({ ...a, [d.status]: (a[d.status] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1])
   const aging = [
     { label: "Under 3 days", value: open.filter((d) => d.ageDays < 3).length, color: "var(--success)" },
     { label: "3 to 7 days", value: open.filter((d) => d.ageDays >= 3 && d.ageDays < 7).length, color: "var(--info)" },
     { label: "1 to 2 weeks", value: open.filter((d) => d.ageDays >= 7 && d.ageDays < 14).length, color: "var(--warning)" },
     { label: "Over 2 weeks", value: open.filter((d) => d.ageDays >= 14).length, color: "var(--danger)" },
   ]
-  const assignees = Object.entries(open.reduce<Record<string, number>>((a, d) => ({ ...a, [d.assignee]: (a[d.assignee] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  const assignees = Object.entries(open.reduce<Record<string, number>>((a, d) => (d.assignee ? { ...a, [d.assignee]: (a[d.assignee] ?? 0) + 1 } : a), {})).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  const unassigned = open.filter((d) => !d.assignee).length
 
   return (
     <div className="flex flex-col gap-6">
@@ -50,10 +83,10 @@ export function DefectAnalyticsView() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard index={0} label="Open defects" value={open.length} delta={-8.3} invertDelta icon={Bug} color="var(--danger)" series={[40, 38, 36, 35, 33, 31, open.length]} />
-        <StatCard index={1} label="Critical open" value={open.filter((d) => d.severity === "critical").length} delta={-2} invertDelta icon={ShieldAlert} color="var(--danger)" />
-        <StatCard index={2} label="Mean time to resolve" value="2.4" unit="days" delta={-0.6} invertDelta icon={Timer} color="var(--warning)" series={[3.6, 3.4, 3.1, 3.0, 2.8, 2.6, 2.4]} />
-        <StatCard index={3} label="Reopen rate" value="6.1%" delta={1.2} invertDelta icon={RotateCcw} color="var(--info)" series={[4.2, 4.8, 5.1, 5.0, 5.6, 5.9, 6.1]} />
+        <StatCard index={0} label="Open defects" value={open.length} icon={Bug} color="var(--danger)" />
+        <StatCard index={1} label="Blocker or critical" value={open.filter((d) => d.severity === "critical" || d.severity === "blocker").length} icon={ShieldAlert} color="var(--danger)" />
+        <StatCard index={2} label="Mean time to resolve" value={mttr ?? "–"} unit={mttr != null ? "days" : undefined} icon={Timer} color="var(--warning)" />
+        <StatCard index={3} label={`Opened in ${weeks} weeks`} value={openedInRange} unit={`${closedInRange} closed`} icon={CircleDot} color="var(--info)" />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
@@ -63,13 +96,19 @@ export function DefectAnalyticsView() {
             <CardDescription>Per week, last {weeks} weeks</CardDescription>
             <CardAction><Legend items={[{ label: "Opened", color: "var(--danger)" }, { label: "Closed", color: "var(--success)" }]} /></CardAction>
           </CardHeader>
-          <CardContent>{loading ? <ChartSkeleton /> : <BarChart data={trend} xKey="label" height={250} series={[{ key: "opened", label: "Opened", color: "var(--danger)" }, { key: "closed", label: "Closed", color: "var(--success)" }]} />}</CardContent>
+          <CardContent><BarChart data={trend} xKey="label" height={250} series={[{ key: "opened", label: "Opened", color: "var(--danger)" }, { key: "closed", label: "Closed", color: "var(--success)" }]} /></CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle>Open by severity</CardTitle><CardDescription>{defectSeverity.reduce((a, s) => a + s.open, 0)} open across the workspace</CardDescription></CardHeader>
+          <CardHeader><CardTitle>Open by severity</CardTitle><CardDescription>{open.length} open {project === "all" ? "across the workspace" : `in ${project}`}</CardDescription></CardHeader>
           <CardContent className="flex flex-col items-center gap-4">
-            <DonutChart size={160} thickness={16} centerValue={defectSeverity.reduce((a, s) => a + s.open, 0)} centerLabel="open" data={defectSeverity.map((s) => ({ name: s.severity, value: s.open, color: s.color }))} />
-            <Legend items={defectSeverity.map((s) => ({ label: s.severity, color: s.color, value: s.open }))} />
+            {bySeverity.length ? (
+              <>
+                <DonutChart size={160} thickness={16} centerValue={open.length} centerLabel="open" data={bySeverity.map((s) => ({ name: s.label, value: s.value, color: s.color }))} />
+                <Legend items={bySeverity.map((s) => ({ label: s.label, color: s.color, value: s.value }))} />
+              </>
+            ) : (
+              <EmptyState compact icon={Bug} title="No open defects" className="border-0" />
+            )}
           </CardContent>
         </Card>
       </div>
@@ -78,25 +117,20 @@ export function DefectAnalyticsView() {
         <Card className="xl:col-span-3">
           <CardHeader>
             <CardTitle>Module heatmap</CardTitle>
-            <CardDescription>{heatMetric === "count" ? "Open defects by module and severity" : "Defects per 1,000 lines changed"}</CardDescription>
-            <CardAction>
-              <Tabs value={heatMetric} onValueChange={(v) => setHeatMetric(v as "count" | "density")}>
-                <TabsList><TabsTrigger value="count">Count</TabsTrigger><TabsTrigger value="density">Density</TabsTrigger></TabsList>
-              </Tabs>
-            </CardAction>
+            <CardDescription>Open defects by module and severity</CardDescription>
           </CardHeader>
           <CardContent>
-            {heatMetric === "count" ? (
-              <Heatmap color="var(--danger)" rows={moduleHeat.map((m) => m.module)} cols={["Critical", "Major", "Minor"]} value={(r, c) => { const m = moduleHeat.find((x) => x.module === r)!; return c === "Critical" ? m.critical : c === "Major" ? m.major : m.minor }} />
+            {modules.length ? (
+              <Heatmap color="var(--danger)" rows={modules} cols={["Blocker", "Critical", "Major", "Minor", "Trivial"]} value={(m, c) => open.filter((d) => (d.module || "Unassigned") === m && d.severity === c.toLowerCase()).length} />
             ) : (
-              <HBarList items={[...moduleHeat].sort((a, b) => b.density - a.density).map((m) => ({ label: m.module, value: m.density, color: m.density > 1.8 ? "var(--danger)" : m.density > 1 ? "var(--warning)" : "var(--info)" }))} format={(v) => v.toFixed(1)} />
+              <EmptyState compact icon={Bug} title="No open defects" className="border-0" />
             )}
           </CardContent>
         </Card>
         <div className="flex flex-col gap-4 xl:col-span-2">
           <Card>
-            <CardHeader><CardTitle>Root cause</CardTitle><CardDescription>Resolved defects, last {weeks} weeks</CardDescription></CardHeader>
-            <CardContent><HBarList items={rootCauses.map((r) => ({ label: r.name, value: r.value, color: r.color }))} format={(v) => `${v}%`} max={50} /></CardContent>
+            <CardHeader><CardTitle>By status</CardTitle><CardDescription>All defects in scope</CardDescription></CardHeader>
+            <CardContent><HBarList items={byStatus.map(([s, n]) => ({ label: statusLabel(s), value: n, color: CLOSED.includes(s) ? "var(--success)" : "var(--info)" }))} /></CardContent>
           </Card>
           <Card>
             <CardHeader><CardTitle>Aging</CardTitle><CardDescription>How long open defects have waited</CardDescription></CardHeader>
@@ -106,10 +140,13 @@ export function DefectAnalyticsView() {
       </div>
 
       <Card>
-        <CardHeader><CardTitle>Open defects by assignee</CardTitle><CardDescription>Spot overloaded owners before the release</CardDescription></CardHeader>
+        <CardHeader>
+          <CardTitle>Open defects by assignee</CardTitle>
+          <CardDescription>Spot overloaded owners before the release{unassigned ? `. ${unassigned} open defect${unassigned > 1 ? "s are" : " is"} unassigned.` : ""}</CardDescription>
+        </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {assignees.map(([id, n]) => {
-            const u = userById(id)
+            const u = person(id)
             return (
               <Link key={id} href="/defects" className="flex items-center gap-3 rounded-lg border border-border p-3 transition-colors hover:border-border-strong">
                 <UserAvatar user={u} size="md" />
@@ -117,6 +154,7 @@ export function DefectAnalyticsView() {
               </Link>
             )
           })}
+          {!assignees.length && <p className="text-body-sm text-muted-foreground">No assigned open defects.</p>}
         </CardContent>
       </Card>
     </div>

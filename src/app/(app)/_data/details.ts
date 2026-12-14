@@ -3,7 +3,7 @@
 import { getRequirement } from "@/modules/requirements/queries"
 import { getTestCase, listTestCases } from "@/modules/test-cases/queries"
 import { getTestPlan } from "@/modules/test-plans/queries"
-import { getExecution } from "@/modules/test-runs/queries"
+import { getExecution, getTestRun } from "@/modules/test-runs/queries"
 import { getGeneration } from "@/modules/ai/queries"
 import { AppError } from "@/core/errors"
 import type { ActionResult } from "@/shared/types"
@@ -155,4 +155,21 @@ export type GenerationDetail = {
   input: { instructions?: string | null; count?: number | null } | null
   output: unknown
   can: Record<string, boolean>
+}
+
+export async function runReport(runId: string) {
+  return wrap(async () => {
+    return JSON.parse(JSON.stringify(await getTestRun(runId))) as {
+      id: string
+      name: string
+      status: string
+      environment: string | null
+      buildVersion: string | null
+      plan: { key: string; name: string } | null
+      counts: { total: number; passed: number; failed: number; blocked: number; skipped: number; untested: number; inProgress: number }
+      executions: { id: string; caseKey: string; title: string; priority: string; module: string | null; status: string; assignee: { id: string; name: string } | null; durationSec: number | null; executedAt: string | null; defects: number }[]
+      startedAt: string | null
+      completedAt: string | null
+    }
+  })
 }
