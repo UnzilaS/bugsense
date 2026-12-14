@@ -14,13 +14,17 @@ describe("parseEnv", () => {
 });
 
 describe("AUTH_DEV_USER_EMAIL", () => {
-  it("is refused in production", () => {
-    expect(() =>
-      parseEnv({
-        NODE_ENV: "production",
-        DATABASE_URL: "postgresql://u:p@localhost:5432/db",
-        AUTH_DEV_USER_EMAIL: "maya@acme.dev",
-      }),
-    ).toThrow(/AUTH_DEV_USER_EMAIL/);
+  const base = { DATABASE_URL: "postgresql://u:p@localhost:5432/db" };
+  it("is ignored in production, without failing the build", () => {
+    const env = parseEnv({ ...base, NODE_ENV: "production", AUTH_DEV_USER_EMAIL: "maya@acme.dev" });
+    expect(env.AUTH_DEV_USER_EMAIL).toBeUndefined();
+  });
+  it("is kept in development", () => {
+    expect(parseEnv({ ...base, AUTH_DEV_USER_EMAIL: "maya@acme.dev" }).AUTH_DEV_USER_EMAIL).toBe("maya@acme.dev");
+  });
+  it("treats empty values as unset", () => {
+    const env = parseEnv({ ...base, AUTH_DEV_USER_EMAIL: "", S3_ENDPOINT: "", CLERK_SECRET_KEY: "" });
+    expect(env.AUTH_DEV_USER_EMAIL).toBeUndefined();
+    expect(env.S3_ENDPOINT).toBeUndefined();
   });
 });
