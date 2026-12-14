@@ -15,18 +15,26 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { PageHeader, AvatarStack, Field, Sparkline } from "@/components/patterns/primitives"
-import { EmptyState, useConfirm, useSimulatedLoading, CardSkeleton } from "@/components/patterns/feedback"
+import { PageHeader, AvatarStack, Field } from "@/components/patterns/primitives"
+import { EmptyState, useConfirm } from "@/components/patterns/feedback"
 import { HealthBadge } from "@/components/patterns/status"
 import { RadialProgress } from "@/components/charts/charts"
 import { useQueryFlag } from "@/hooks/use-query-flag"
-import { projects as seed, userById, type Project } from "@/mocks/data"
+import { useRouter } from "next/navigation"
+import { usePeople, useWorkspace } from "@/components/shell/workspace"
+import { useServerState } from "@/hooks/use-server-state"
+import { call, firstErrors } from "@/lib/action-client"
+import { createProjectAction, starProjectAction, updateProjectAction } from "@/modules/projects/actions"
+import type { Project } from "../_data/types"
 
 const colors = ["#8B7CFF", "#38BDF8", "#32C98A", "#F5B94C", "#F06475", "#A78BFA"]
 
-export function ProjectsView() {
-  const loading = useSimulatedLoading()
-  const [data, setData] = React.useState(seed)
+export function ProjectsView({ initial }: { initial: Project[] }) {
+  const router = useRouter()
+  const userById = usePeople()
+  const { can } = useWorkspace()
+  const [data, setData] = useServerState(initial)
+  const [saving, setSaving] = React.useState(false)
   const [q, setQ] = React.useState("")
   const [layout, setLayout] = React.useState<"grid" | "list">("grid")
   const [sort, setSort] = React.useState("recent")
@@ -50,28 +58,48 @@ export function ProjectsView() {
     )
     .sort((a, b) => Number(b.starred) - Number(a.starred))
 
-  const toggleStar = (k: string) => setData((d) => d.map((p) => (p.key === k ? { ...p, starred: !p.starred } : p)))
+  const toggleStar = async (k: string) => {
+    const starred = !data.find((p) => p.key === k)?.starred
+    setData((d) => d.map((p) => (p.key === k ? { ...p, starred } : p)))
+    const ok = await call(starProjectAction({ projectKey: k, starred }))
+    if (!ok) setData((d) => d.map((p) => (p.key === k ? { ...p, starred: !starred } : p)))
+    else router.refresh()
+  }
 
-  const create = () => {
+  const archive = async (p: Project) => {
+    const ok = await call(updateProjectAction({ projectKey: p.key, status: "ARCHIVED" }), { success: `${p.name} archived` })
+    if (ok) {
+      setData((d) => d.filter((x) => x.key !== p.key))
+      router.refresh()
+    }
+  }
+
+  const create = async () => {
     const e: Record<string, string> = {}
-    if (form.name.trim().length < 3) e.name = "Name must be at least 3 characters."
-    if (!/^[A-Z]{2,5}$/.test(form.key)) e.key = "Use 2–5 uppercase letters, e.g. PAY."
+    if (form.name.trim().length < 2) e.name = "Name must be at least 2 characters."
+    if (!/^[A-Z][A-Z0-9]{1,9}$/.test(form.key)) e.key = "Use 2–10 letters or digits, starting with a letter, e.g. PAY."
     else if (data.some((p) => p.key === form.key)) e.key = "This key is already used."
     setErr(e)
     if (Object.keys(e).length) return
-    const p: Project = { key: form.key, name: form.name, description: form.description || "New project", lead: "u1", color: form.color, passRate: 0, coverage: 0, openDefects: 0, cases: 0, requirements: 0, members: ["u1"], health: "healthy", release: "—", updatedAt: new Date("2026-12-14T09:00:00Z").toISOString(), starred: false }
-    setData((d) => [p, ...d])
-    toast.success(`Project ${form.name} created`)
+    setSaving(true)
+    const res = await createProjectAction({ key: form.key, name: form.name.trim(), description: form.description || null, color: form.color })
+    setSaving(false)
+    if (!res.ok) {
+      setErr(firstErrors(res.error.fieldErrors))
+      if (!res.error.fieldErrors) toast.error("Couldn’t create the project", { description: res.error.message })
+      return
+    }
+    toast.success(`Project ${res.data.name} created`)
     setForm({ name: "", key: "", description: "", color: colors[0] })
     setCreateOpen(false)
+    router.push(`/projects/${res.data.key}`)
   }
-
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Projects"
         description="Each project holds its own requirements, test cases, plans and defects."
-        actions={<Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New project</Button>}
+        actions={can["project:create"] ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New project</Button> : undefined}
         className="pb-0"
       />
 
@@ -106,10 +134,8 @@ export function ProjectsView() {
         </Tabs>
       </div>
 
-      {loading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }).map((_, i) => <CardSkeleton key={i} className="h-56" />)}</div>
-      ) : filtered.length === 0 ? (
-        <EmptyState icon={FolderKanban} title="No projects match" description="Try another search or health filter." primaryAction={<Button size="sm" variant="outline" onClick={() => { setQ(""); setHealth("all") }}>Clear filters</Button>} />
+      {filtered.length === 0 ? (
+        data.length === 0 ? <EmptyState icon={FolderKanban} title="No projects yet" description={can["project:create"] ? "Create a project to start adding requirements and test cases." : "Ask a workspace admin to add you to a project."} primaryAction={can["project:create"] ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New project</Button> : undefined} /> : <EmptyState icon={FolderKanban} title="No projects match" description="Try another search or health filter." primaryAction={<Button size="sm" variant="outline" onClick={() => { setQ(""); setHealth("all") }}>Clear filters</Button>} />
       ) : layout === "grid" ? (
         <motion.div layout className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((p, i) => (
@@ -148,7 +174,6 @@ export function ProjectsView() {
                     })}
                   </div>
                 </div>
-                <Sparkline data={[p.passRate - 5, p.passRate - 3, p.passRate - 4, p.passRate - 1, p.passRate - 2, p.passRate]} color={p.color} height={28} />
                 <div className="mt-auto flex items-center justify-between border-t border-border pt-3">
                   <HealthBadge health={p.health} />
                   <span className="text-caption text-subtle-foreground">Release {p.release}</span>
@@ -177,7 +202,7 @@ export function ProjectsView() {
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem asChild><Link href={`/projects/${p.key}`}><Settings /> Open</Link></DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={() => confirm({ title: `Archive ${p.name}?`, description: "Archived projects are read-only and hidden from navigation. You can restore them from Workspace Settings.", confirmLabel: "Archive", destructive: true, onConfirm: () => { setData((d) => d.filter((x) => x.key !== p.key)); toast.success(`${p.name} archived`) } })}>
+                  <DropdownMenuItem variant="destructive" onSelect={() => confirm({ title: `Archive ${p.name}?`, description: "Archived projects are read-only and hidden from this list. A project lead can restore it from the project settings.", confirmLabel: "Archive", destructive: true, onConfirm: () => archive(p) })}>
                     <Archive /> Archive
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -216,7 +241,7 @@ export function ProjectsView() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button onClick={create}>Create project</Button>
+            <Button onClick={create} disabled={saving}>{saving ? "Creating…" : "Create project"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

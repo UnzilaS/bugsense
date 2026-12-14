@@ -28,7 +28,8 @@ import { toast } from "sonner"
 import { Kbd } from "@/components/ui/kbd"
 import { allNavItems } from "./nav-config"
 import { useShell } from "./shell-provider"
-import { defects, projects, requirements, testCases } from "@/mocks/data"
+import { useWorkspace } from "./workspace"
+import { searchWorkspace, type SearchHit } from "@/app/(app)/_data/search"
 
 function Item({
   children,
@@ -86,6 +87,19 @@ export function CommandPalette() {
   const { resolvedTheme, setTheme } = useTheme()
   const router = useRouter()
   const [query, setQuery] = React.useState("")
+  const { projects } = useWorkspace()
+  const [hits, setHits] = React.useState<{ q: string; items: SearchHit[] }>({ q: "", items: [] })
+  React.useEffect(() => {
+    const q = query.trim()
+    if (q.length < 2) return
+    const t = setTimeout(async () => {
+      const res = await searchWorkspace(q)
+      if (res.ok) setHits({ q, items: res.data })
+    }, 180)
+    return () => clearTimeout(t)
+  }, [query])
+  const results = hits.q === query.trim() ? hits.items : []
+  const searching = query.trim().length >= 2 && hits.q !== query.trim()
 
   const run = (fn: () => void) => {
     setCommandOpen(false)
@@ -172,33 +186,23 @@ export function CommandPalette() {
                         </Item>
                       ))}
                     </Group>
-                    <Group heading="Test cases">
-                      {testCases.slice(0, 40).map((c) => (
-                        <Item key={c.key} value={`${c.key} ${c.title}`} onSelect={() => run(() => router.push(`/test-cases/${c.key}`))}>
-                          <FlaskConical />
-                          <span className="w-24 shrink-0 font-mono text-caption text-muted-foreground">{c.key}</span>
-                          <span className="truncate">{c.title}</span>
-                        </Item>
-                      ))}
-                    </Group>
-                    <Group heading="Defects">
-                      {defects.map((d) => (
-                        <Item key={d.key} value={`${d.key} ${d.title}`} onSelect={() => run(() => router.push(`/defects/${d.key}`))}>
-                          <Bug />
-                          <span className="w-24 shrink-0 font-mono text-caption text-muted-foreground">{d.key}</span>
-                          <span className="truncate">{d.title}</span>
-                        </Item>
-                      ))}
-                    </Group>
-                    <Group heading="Requirements">
-                      {requirements.map((r) => (
-                        <Item key={r.key} value={`${r.key} ${r.title}`} onSelect={() => run(() => router.push(`/requirements?open=${r.key}`))}>
-                          <FileText />
-                          <span className="w-24 shrink-0 font-mono text-caption text-muted-foreground">{r.key}</span>
-                          <span className="truncate">{r.title}</span>
-                        </Item>
-                      ))}
-                    </Group>
+                    {(["testcase", "defect", "requirement"] as const).map((type) => {
+                      const items = results.filter((h) => h.type === type)
+                      if (!items.length) return null
+                      const Icon = type === "testcase" ? FlaskConical : type === "defect" ? Bug : FileText
+                      return (
+                        <Group key={type} heading={type === "testcase" ? "Test cases" : type === "defect" ? "Defects" : "Requirements"}>
+                          {items.map((h) => (
+                            <Item key={h.key} value={`${h.key} ${h.title} ${query}`} onSelect={() => run(() => router.push(h.href))}>
+                              <Icon />
+                              <span className="w-24 shrink-0 font-mono text-caption text-muted-foreground">{h.key}</span>
+                              <span className="truncate">{h.title}</span>
+                            </Item>
+                          ))}
+                        </Group>
+                      )
+                    })}
+                    {searching && <div className="px-4 py-2 text-caption text-muted-foreground">Searching…</div>}
                   </>
                 )}
 

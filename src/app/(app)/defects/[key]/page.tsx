@@ -1,22 +1,31 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 import { notFound } from "next/navigation"
-import { defects, defectByKey } from "@/mocks/data"
 import { DetailSkeleton } from "@/components/patterns/detail-skeleton"
-import { DefectDetailView } from "./view"
+import { getDefect } from "@/modules/defects/queries"
+import { AppError } from "@/core/errors"
+import { projectOf } from "../../_data/keys"
+import { DefectDetailView, type DefectDetail } from "./view"
 
 export const metadata: Metadata = { title: "Defect" }
 
-export function generateStaticParams() {
-  return defects.map((x) => ({ key: x.key }))
+async function load(key: string): Promise<DefectDetail | null> {
+  try {
+    const d = await getDefect(projectOf(key), key)
+    return JSON.parse(JSON.stringify({ ...d, project: projectOf(key) })) as DefectDetail
+  } catch (err) {
+    if (err instanceof AppError && (err.code === "NOT_FOUND" || err.code === "VALIDATION")) return null
+    throw err
+  }
 }
 
 // The URL param is read inside Suspense so the route keeps a shared,
 // instantly prefetchable shell (Next.js Cache Components + Partial Prefetching).
 async function Detail({ params }: { params: Promise<{ key: string }> }) {
   const { key } = await params
-  if (!defectByKey(key)) notFound()
-  return <DefectDetailView defectKey={key} />
+  const d = await load(decodeURIComponent(key).toUpperCase())
+  if (!d) notFound()
+  return <DefectDetailView d={d} />
 }
 
 export default function Page({ params }: PageProps<"/defects/[key]">) {

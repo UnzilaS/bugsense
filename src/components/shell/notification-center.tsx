@@ -14,7 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Kbd } from "@/components/ui/kbd"
 import { useNotifications } from "@/hooks/use-notifications"
 import { useShell } from "./shell-provider"
-import type { Notification } from "@/mocks/data"
+import type { AppNotification as Notification } from "@/hooks/use-notifications"
 
 export const notificationIcon = {
   mention: { icon: AtSign, cls: "text-info bg-info/12" },

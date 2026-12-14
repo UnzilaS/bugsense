@@ -1,10 +1,8 @@
 /** Display formatting helpers shared by all screens. */
 
-const REF_NOW = new Date("2026-12-14T09:00:00Z").getTime()
-
-/** "3m ago", "5h ago", "2d ago", or a short date. Uses a fixed reference time while data is sample data. */
+/** "3m ago", "5h ago", "2d ago", or a short date. */
 export function timeAgo(iso: string) {
-  const diff = REF_NOW - new Date(iso).getTime()
+  const diff = Date.now() - new Date(iso).getTime()
   const abs = Math.abs(diff)
   const future = diff < 0
   const m = Math.round(abs / 60000)

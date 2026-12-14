@@ -19,22 +19,27 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { PageHeader, StatCard, UserAvatar } from "@/components/patterns/primitives"
-import { useConfirm, useSimulatedLoading } from "@/components/patterns/feedback"
+import { PageHeader, StatCard } from "@/components/patterns/primitives"
+import { useConfirm } from "@/components/patterns/feedback"
 import { EntityKey, SeverityBadge, DefectStatusBadge, PriorityLabel, defectStatusMeta, StatusDot, priorityOrder, type DefectStatusKey } from "@/components/patterns/status"
 import { DataTable, SortableHeader, selectColumn, facetFilter, TableHint } from "@/components/data-table/data-table"
 import { CreateDefectDialog } from "@/components/patterns/entity-forms"
 import { useQueryFlag } from "@/hooks/use-query-flag"
-import { defects as seed, projects, userById, type Defect } from "@/mocks/data"
+import { PersonAvatar, useWorkspace } from "@/components/shell/workspace"
+import { useServerState } from "@/hooks/use-server-state"
+import { call } from "@/lib/action-client"
+import { deleteDefectAction, updateDefectAction } from "@/modules/defects/actions"
+import type { Defect } from "../_data/types"
 
-const sevOrder = { critical: 0, major: 1, minor: 2, trivial: 3 }
-const boardColumns: DefectStatusKey[] = ["new", "triaged", "in_progress", "in_review", "resolved"]
+const sevOrder = { blocker: 0, critical: 1, major: 2, minor: 3, trivial: 4 }
+const boardColumns: DefectStatusKey[] = ["new", "triaged", "in_progress", "in_review", "resolved", "ready_for_retest"]
+const closedStatuses: DefectStatusKey[] = ["verified", "closed", "wont_fix", "duplicate"]
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1).replace("_", " ")
 
-export function DefectsView() {
+export function DefectsView({ initial }: { initial: Defect[] }) {
   const router = useRouter()
-  const loading = useSimulatedLoading()
-  const [data, setData] = React.useState(seed)
+  const { projects, me } = useWorkspace()
+  const [data, setData] = useServerState(initial)
   const [view, setView] = React.useState<"list" | "board">("list")
   const [createOpen, setCreateOpen] = React.useState(false)
   const [newFlag, setNewFlag] = useQueryFlag("new")
@@ -47,13 +52,24 @@ export function DefectsView() {
     if (newFlag) { setCreateOpen(true); setNewFlag(null) }
   }, [newFlag, setNewFlag])
 
+  const patch = async (rows: Defect[], change: Partial<Defect>, input: Record<string, unknown>, success: (n: number) => string) => {
+    const before = data
+    const keys = rows.map((r) => r.key)
+    setData((d) => d.map((x) => (keys.includes(x.key) ? { ...x, ...change } : x)))
+    const results = await Promise.all(rows.map((r) => call(updateDefectAction({ projectKey: r.project, key: r.key, ...input }))))
+    const ok = results.filter(Boolean).length
+    if (ok < rows.length) setData(before)
+    if (ok) toast.success(success(ok))
+    router.refresh()
+  }
   const move = (keys: string[], status: DefectStatusKey) => {
-    setData((d) => d.map((x) => (keys.includes(x.key) ? { ...x, status } : x)))
-    toast.success(`${keys.length === 1 ? keys[0] : `${keys.length} defects`} moved to ${defectStatusMeta[status].label}`)
+    const rows = data.filter((d) => keys.includes(d.key) && d.status !== status)
+    if (!rows.length) return
+    return patch(rows, { status }, { status: status.toUpperCase() }, (n) => `${n === 1 ? rows[0].key : `${n} defects`} moved to ${defectStatusMeta[status].label}`)
   }
 
-  const open = data.filter((d) => !["resolved", "closed"].includes(d.status))
-  const critical = open.filter((d) => d.severity === "critical").length
+  const open = data.filter((d) => !closedStatuses.includes(d.status))
+  const critical = open.filter((d) => d.severity === "critical" || d.severity === "blocker").length
   const avgAge = Math.round(open.reduce((a, d) => a + d.ageDays, 0) / Math.max(1, open.length))
 
   const columns: ColumnDef<Defect, unknown>[] = [
@@ -90,7 +106,7 @@ export function DefectsView() {
     { accessorKey: "project", meta: { label: "Project" }, header: "Project", cell: ({ row }) => <span className="font-mono text-caption text-muted-foreground">{row.original.project}</span>, filterFn: facetFilter },
     { accessorKey: "environment", meta: { label: "Environment" }, header: "Environment", cell: ({ row }) => <span className="text-muted-foreground">{row.original.environment}</span> },
     { accessorKey: "ageDays", meta: { label: "Age" }, header: ({ column }) => <SortableHeader column={column} title="Age" />, cell: ({ row }) => <span className={cn("tabular-nums", row.original.ageDays > 30 ? "text-danger-foreground" : "text-muted-foreground")}>{row.original.ageDays}d</span>, size: 60 },
-    { accessorKey: "assignee", meta: { label: "Assignee" }, header: "Assignee", cell: ({ row }) => <UserAvatar user={userById(row.original.assignee)} />, size: 60 },
+    { accessorKey: "assignee", meta: { label: "Assignee" }, header: "Assignee", cell: ({ row }) => (row.original.assignee ? <PersonAvatar id={row.original.assignee} /> : <span className="text-caption text-subtle-foreground">None</span>), size: 60 },
     {
       id: "actions",
       enableHiding: false,
@@ -134,12 +150,11 @@ export function DefectsView() {
         <StatCard index={0} label="Open defects" value={open.length} icon={Bug} color="var(--danger)" />
         <StatCard index={1} label="Critical open" value={critical} icon={Bug} color="var(--danger)" />
         <StatCard index={2} label="Average age" value={avgAge} unit="days" icon={Bug} color="var(--warning)" />
-        <StatCard index={3} label="Resolved this week" value={data.filter((d) => d.status === "resolved").length} icon={CheckCircle2} color="var(--success)" />
+        <StatCard index={3} label="Awaiting retest" value={data.filter((d) => d.status === "resolved" || d.status === "ready_for_retest").length} icon={CheckCircle2} color="var(--success)" />
       </div>
 
       {view === "list" ? (
         <DataTable
-          loading={loading}
           columns={columns}
           data={data}
           getRowId={(r) => r.key}
@@ -148,14 +163,14 @@ export function DefectsView() {
           initialSorting={[{ id: "severity", desc: false }]}
           toolbarActions={<TableHint />}
           facets={[
-            { columnId: "severity", title: "Severity", options: ["critical", "major", "minor", "trivial"].map((v) => ({ value: v, label: cap(v) })) },
+            { columnId: "severity", title: "Severity", options: ["blocker", "critical", "major", "minor", "trivial"].map((v) => ({ value: v, label: cap(v) })) },
             { columnId: "status", title: "Status", options: (Object.keys(defectStatusMeta) as DefectStatusKey[]).map((v) => ({ value: v, label: defectStatusMeta[v].label })) },
             { columnId: "priority", title: "Priority", options: ["critical", "high", "medium", "low"].map((v) => ({ value: v, label: cap(v) })) },
             { columnId: "project", title: "Project", options: projects.map((p) => ({ value: p.key, label: p.name })) },
           ]}
           onRowClick={(r) => router.push(`/defects/${r.key}`)}
           bulkActions={[
-            { label: "Assign to me", icon: UserPlus, onClick: (r, clear) => { setData((d) => d.map((x) => (r.some((y) => y.key === x.key) ? { ...x, assignee: "u1" } : x))); toast.success(`${r.length} defects assigned to you`); clear() } },
+            { label: "Assign to me", icon: UserPlus, onClick: (r, clear) => { patch(r, { assignee: me.id }, { assigneeId: me.id }, (n) => `${n} defect${n > 1 ? "s" : ""} assigned to you`); clear() } },
             { label: "Resolve", icon: CheckCircle2, onClick: (r, clear) => { move(r.map((x) => x.key), "resolved"); clear() } },
             { label: "Triage", icon: ArrowRightLeft, onClick: (r, clear) => { move(r.map((x) => x.key), "triaged"); clear() } },
             {
@@ -168,11 +183,16 @@ export function DefectsView() {
                   description: "Deleted defects are removed from reports and linked runs. Prefer closing them as “won’t fix”.",
                   destructive: true,
                   confirmLabel: "Delete",
-                  onConfirm: () => {
-                    const keys = r.map((x) => x.key)
-                    setData((d) => d.filter((x) => !keys.includes(x.key)))
-                    toast.success(`${r.length} defects deleted`)
+                  onConfirm: async () => {
                     clear()
+                    const results = await Promise.all(r.map((x) => call(deleteDefectAction({ projectKey: x.project, key: x.key }))))
+                    const ok = results.filter(Boolean).length
+                    if (ok) {
+                      const keys = r.map((x) => x.key)
+                      setData((d) => d.filter((x) => !keys.includes(x.key)))
+                      toast.success(`${ok} defect${ok > 1 ? "s" : ""} deleted`)
+                      router.refresh()
+                    }
                   },
                 }),
             },
@@ -233,7 +253,7 @@ export function DefectsView() {
                           <SeverityBadge severity={d.severity} />
                           <PriorityLabel priority={d.priority} hideLabel />
                           {d.aiDuplicateOf && <Badge variant="warning"><Sparkles /> Dup?</Badge>}
-                          <span className="ml-auto"><UserAvatar user={userById(d.assignee)} size="xs" /></span>
+                          {d.assignee && <span className="ml-auto"><PersonAvatar id={d.assignee} size="xs" /></span>}
                         </div>
                       </motion.div>
                     ))}

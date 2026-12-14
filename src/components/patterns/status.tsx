@@ -69,8 +69,12 @@ const defectMap = {
   in_progress: { label: "In progress", tone: "warning" },
   in_review: { label: "In review", tone: "default" },
   resolved: { label: "Resolved", tone: "success" },
+  ready_for_retest: { label: "Ready for retest", tone: "info" },
+  verified: { label: "Verified", tone: "success" },
   closed: { label: "Closed", tone: "neutral" },
   reopened: { label: "Reopened", tone: "danger" },
+  wont_fix: { label: "Won’t fix", tone: "neutral" },
+  duplicate: { label: "Duplicate", tone: "neutral" },
 } as const
 export type DefectStatusKey = keyof typeof defectMap
 export const defectStatusMeta = defectMap
@@ -87,6 +91,7 @@ export function DefectStatusBadge({ status, className }: { status: DefectStatusK
 
 // ---------------------------------------------------------------- severity
 const severityMap = {
+  blocker: { label: "Blocker", variant: "danger" },
   critical: { label: "Critical", variant: "danger" },
   major: { label: "Major", variant: "warning" },
   minor: { label: "Minor", variant: "info" },
@@ -98,7 +103,7 @@ export function SeverityBadge({ severity, className }: { severity: SeverityKey; 
   const s = severityMap[severity]
   return (
     <Badge variant={s.variant} className={className}>
-      {severity === "critical" && <AlertOctagon aria-hidden />}
+      {(severity === "critical" || severity === "blocker") && <AlertOctagon aria-hidden />}
       {s.label}
     </Badge>
   )

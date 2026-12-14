@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Logo } from "@/components/brand/logo"
 import { UserAvatar } from "@/components/patterns/primitives"
-import { currentUser, defects, projects, testCases } from "@/mocks/data"
+import { useWorkspace } from "./workspace"
 import { allNavItems } from "./nav-config"
 import { SidebarNav } from "./app-sidebar"
 import { NotificationCenter } from "./notification-center"
@@ -50,6 +50,7 @@ import { useShell } from "./shell-provider"
 
 function useBreadcrumbs() {
   const pathname = usePathname()
+  const { projects } = useWorkspace()
   const parts = pathname.split("/").filter(Boolean)
   const crumbs: { label: string; href: string }[] = []
   let acc = ""
@@ -70,8 +71,7 @@ function useBreadcrumbs() {
     if (!label) {
       label =
         projects.find((x) => x.key === p)?.name ??
-        testCases.find((x) => x.key === p)?.key ??
-        defects.find((x) => x.key === p)?.key ??
+        (/^[A-Z]+-[A-Z]+-\d+$/.test(p) ? p : null) ??
         p.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase())
     }
     crumbs.push({ label, href: acc })
@@ -119,6 +119,7 @@ function ThemeToggle() {
 function UserMenu() {
   const router = useRouter()
   const { setShortcutsOpen } = useShell()
+  const { me: currentUser } = useWorkspace()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

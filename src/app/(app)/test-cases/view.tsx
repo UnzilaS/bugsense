@@ -7,7 +7,6 @@ import { toast } from "sonner"
 import {
   Plus,
   Sparkles,
-  Upload,
   Folder,
   FolderOpen,
   Play,
@@ -36,27 +35,51 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { PageHeader, UserAvatar } from "@/components/patterns/primitives"
-import { useConfirm, useSimulatedLoading, EmptyState } from "@/components/patterns/feedback"
+import { PageHeader } from "@/components/patterns/primitives"
+import { useConfirm, EmptyState } from "@/components/patterns/feedback"
 import { EntityKey, PriorityLabel, RunStatusBadge, AutomationLabel, priorityOrder } from "@/components/patterns/status"
 import { DataTable, SortableHeader, selectColumn, facetFilter, TableHint } from "@/components/data-table/data-table"
 import { CreateTestCaseDialog } from "@/components/patterns/entity-forms"
 import { useQueryFlag } from "@/hooks/use-query-flag"
-import { testCases as seed, testPlans, userById, type TestCase } from "@/mocks/data"
+import { PersonAvatar, PersonName, useWorkspace } from "@/components/shell/workspace"
+import { useServerState } from "@/hooks/use-server-state"
+import { call } from "@/lib/action-client"
+import { createTestCaseAction, deleteTestCaseAction, updateTestCaseAction } from "@/modules/test-cases/actions"
+import { addPlanCasesAction } from "@/modules/test-plans/actions"
+import { testCaseDetail } from "../_data/details"
+import type { TestCase } from "../_data/types"
+
+type Detail = Extract<Awaited<ReturnType<typeof testCaseDetail>>, { ok: true }>["data"]
+type PlanOption = { key: string; name: string; project: string }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1).replace("_", " ")
 
-export function TestCasesView() {
+export function TestCasesView({ initial, plans }: { initial: TestCase[]; plans: PlanOption[] }) {
   const router = useRouter()
-  const loading = useSimulatedLoading()
-  const [data, setData] = React.useState(seed)
+  const { me } = useWorkspace()
+  const [data, setData] = useServerState(initial)
   const [folder, setFolder] = React.useState<string>("all")
   const [preview, setPreview] = React.useState<TestCase | null>(null)
   const [newFlag, setNewFlag] = useQueryFlag("new")
   const [createOpen, setCreateOpen] = React.useState(false)
-  const [importOpen, setImportOpen] = React.useState(false)
   const [planFor, setPlanFor] = React.useState<{ rows: TestCase[]; clear: () => void } | null>(null)
-  const [plan, setPlan] = React.useState(testPlans[0].key)
+  const [plan, setPlan] = React.useState("")
+  const [adding, setAdding] = React.useState(false)
+  const planProject = planFor ? [...new Set(planFor.rows.map((r) => r.project))] : []
+  const planOptions = plans.filter((p) => planProject.length === 1 && p.project === planProject[0])
+  const [detail, setDetail] = React.useState<{ key: string; data: Detail | null; error?: string } | null>(null)
+  const previewKey = preview?.key
+  React.useEffect(() => {
+    if (!previewKey) return
+    let live = true
+    testCaseDetail(previewKey).then((res) => {
+      if (live) setDetail(res.ok ? { key: previewKey, data: res.data } : { key: previewKey, data: null, error: res.error.message })
+    })
+    return () => {
+      live = false
+    }
+  }, [previewKey])
+  const shown = detail && detail.key === previewKey ? detail : null
   const [confirm, confirmDialog] = useConfirm()
 
   React.useEffect(() => {
@@ -85,12 +108,52 @@ export function TestCasesView() {
 
   const rows = folder === "all" ? data : data.filter((c) => c.folder === folder)
 
-  const remove = (keys: string[]) => {
-    const removed = data.filter((c) => keys.includes(c.key))
+  const remove = async (rows: TestCase[]) => {
+    const results = await Promise.all(rows.map((r) => call(deleteTestCaseAction({ projectKey: r.project, key: r.key }))))
+    const ok = results.filter(Boolean).length
+    if (!ok) return
+    const keys = rows.map((r) => r.key)
     setData((d) => d.filter((c) => !keys.includes(c.key)))
-    toast.success(`${keys.length} test case${keys.length > 1 ? "s" : ""} deleted`, {
-      action: { label: "Undo", onClick: () => setData((d) => [...removed, ...d]) },
+    toast.success(`${ok} test case${ok > 1 ? "s" : ""} deleted`)
+    router.refresh()
+  }
+
+  const duplicate = async (row: TestCase) => {
+    const res = await testCaseDetail(row.key)
+    if (!res.ok) return toast.error("Couldn’t copy this case", { description: res.error.message })
+    const d = res.data
+    const created = await call(
+      createTestCaseAction({
+        projectKey: row.project,
+        title: `${row.title} (copy)`.slice(0, 200),
+        preconditions: d.preconditions || undefined,
+        testData: d.testData || undefined,
+        steps: d.steps.map((s) => ({ action: s.action, expectedResult: s.expected, testData: s.testData || undefined })),
+        type: d.type,
+        priority: d.priority,
+        automation: d.automation,
+        module: d.module ?? undefined,
+        folder: d.folder ?? undefined,
+        tags: d.tags,
+        requirementKeys: d.requirements.map((r) => r.key),
+      }),
+      { success: (x: { key: string }) => `Duplicated as ${x.key}` }
+    )
+    if (created) router.refresh()
+  }
+
+  const addToPlan = async () => {
+    if (!planFor || !plan) return
+    setAdding(true)
+    const target = planOptions.find((p) => p.key === plan)
+    const res = await call(addPlanCasesAction({ projectKey: planProject[0], key: plan, testCaseKeys: planFor.rows.map((r) => r.key) }), {
+      success: `${planFor.rows.length} case${planFor.rows.length > 1 ? "s" : ""} added to ${target?.name ?? plan}`,
     })
+    setAdding(false)
+    if (!res) return
+    planFor.clear()
+    setPlanFor(null)
+    router.refresh()
   }
 
   const columns: ColumnDef<TestCase, unknown>[] = [
@@ -154,7 +217,7 @@ export function TestCasesView() {
       accessorKey: "owner",
       meta: { label: "Owner" },
       header: "Owner",
-      cell: ({ row }) => <UserAvatar user={userById(row.original.owner)} />,
+      cell: ({ row }) => <PersonAvatar id={row.original.owner} />,
       size: 60,
     },
     {
@@ -171,13 +234,7 @@ export function TestCasesView() {
           <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
             <DropdownMenuItem onSelect={() => router.push(`/test-cases/${row.original.key}`)}><ExternalLink /> Open</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => router.push(`/test-execution?case=${row.original.key}`)}><Play /> Run now</DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                const copy = { ...row.original, key: `${row.original.project}-TC-${300 + data.length}`, title: `${row.original.title} (copy)` }
-                setData((d) => [copy, ...d])
-                toast.success(`Duplicated as ${copy.key}`)
-              }}
-            >
+            <DropdownMenuItem onSelect={() => duplicate(row.original)}>
               <Copy /> Duplicate
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -189,7 +246,7 @@ export function TestCasesView() {
                   description: "The case and its versions are removed. Past run results stay in reports.",
                   destructive: true,
                   confirmLabel: "Delete",
-                  onConfirm: () => remove([row.original.key]),
+                  onConfirm: () => remove([row.original]),
                 })
               }
             >
@@ -208,7 +265,6 @@ export function TestCasesView() {
         description="The repository of every manual and automated case across your projects."
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}><Upload /> Import</Button>
             <Button variant="soft" size="sm" onClick={() => router.push("/ai/studio")}><Sparkles /> Generate with AI</Button>
             <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New test case</Button>
           </>
@@ -238,18 +294,10 @@ export function TestCasesView() {
               </button>
             )
           })}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mt-1 justify-start text-muted-foreground"
-            onClick={() => toast("Folder creation", { description: "Folders become editable when the repository API lands." })}
-          >
-            <Plus /> New folder
-          </Button>
+          <p className="mt-1 px-2 text-caption text-subtle-foreground">Folders come from each case&apos;s Folder field.</p>
         </nav>
 
         <DataTable
-          loading={loading}
           columns={columns}
           data={rows}
           getRowId={(r) => r.key}
@@ -274,15 +322,19 @@ export function TestCasesView() {
             />
           }
           bulkActions={[
-            { label: "Add to plan", icon: ClipboardList, onClick: (r, clear) => setPlanFor({ rows: r, clear }) },
-            { label: "Run", icon: Play, onClick: (r, clear) => { toast.success(`${r.length} cases queued for execution`); clear() } },
+            { label: "Add to plan", icon: ClipboardList, onClick: (r, clear) => { if (new Set(r.map((x) => x.project)).size > 1) return toast.error("Pick cases from one project", { description: "A test plan belongs to a single project." }); setPlan(""); setPlanFor({ rows: r, clear }) } },
             {
-              label: "Assign",
+              label: "Assign to me",
               icon: UserPlus,
-              onClick: (r, clear) => {
-                setData((d) => d.map((c) => (r.some((x) => x.key === c.key) ? { ...c, owner: "u2" } : c)))
-                toast.success(`${r.length} cases assigned to Arjun Patel`)
+              onClick: async (r, clear) => {
                 clear()
+                const results = await Promise.all(r.map((x) => call(updateTestCaseAction({ projectKey: x.project, key: x.key, ownerId: me.id }))))
+                const ok = results.filter(Boolean).length
+                if (ok) {
+                  setData((d) => d.map((c) => (r.some((x) => x.key === c.key) ? { ...c, owner: me.id } : c)))
+                  toast.success(`${ok} case${ok > 1 ? "s" : ""} assigned to you`)
+                  router.refresh()
+                }
               },
             },
             {
@@ -297,8 +349,8 @@ export function TestCasesView() {
                   typeToConfirm: r.length > 5 ? "delete" : undefined,
                   confirmLabel: `Delete ${r.length}`,
                   onConfirm: () => {
-                    remove(r.map((x) => x.key))
                     clear()
+                    return remove(r)
                   },
                 }),
             },
@@ -319,7 +371,7 @@ export function TestCasesView() {
                 </div>
                 <SheetTitle>{preview.title}</SheetTitle>
                 <SheetDescription>
-                  {preview.module} · {preview.folder} · linked to <span className="font-mono">{preview.requirement}</span>
+                  {[preview.module, preview.folder].filter(Boolean).join(" · ")}{preview.requirement && <> · linked to <span className="font-mono">{preview.requirement}</span></>}
                 </SheetDescription>
               </SheetHeader>
               <div className="flex flex-col gap-5 overflow-y-auto px-5">
@@ -327,18 +379,19 @@ export function TestCasesView() {
                   <div><dt className="mb-1 text-caption text-muted-foreground">Priority</dt><dd><PriorityLabel priority={preview.priority} /></dd></div>
                   <div><dt className="mb-1 text-caption text-muted-foreground">Last run</dt><dd><RunStatusBadge status={preview.lastRun} /></dd></div>
                   <div><dt className="mb-1 text-caption text-muted-foreground">Automation</dt><dd><AutomationLabel value={preview.automation} /></dd></div>
-                  <div><dt className="mb-1 text-caption text-muted-foreground">Avg. duration</dt><dd>{formatDuration(preview.avgDuration)}</dd></div>
-                  <div><dt className="mb-1 text-caption text-muted-foreground">Owner</dt><dd><UserAvatar user={userById(preview.owner)} showName /></dd></div>
-                  <div><dt className="mb-1 text-caption text-muted-foreground">Tags</dt><dd className="flex gap-1">{preview.tags.map((t) => <Badge key={t} variant="neutral">{t}</Badge>)}</dd></div>
+                  <div><dt className="mb-1 text-caption text-muted-foreground">Avg. duration</dt><dd>{shown?.data?.avgDurationSec ? formatDuration(shown.data.avgDurationSec) : "No runs yet"}</dd></div>
+                  <div><dt className="mb-1 text-caption text-muted-foreground">Owner</dt><dd>{preview.owner ? <PersonName id={preview.owner} /> : "Unassigned"}</dd></div>
+                  <div><dt className="mb-1 text-caption text-muted-foreground">Tags</dt><dd className="flex flex-wrap gap-1">{preview.tags.length ? preview.tags.map((t) => <Badge key={t} variant="neutral">{t}</Badge>) : <span className="text-muted-foreground">None</span>}</dd></div>
                 </dl>
                 <div>
                   <div className="mb-2 text-micro text-subtle-foreground uppercase">Preconditions</div>
-                  <p className="text-body-sm text-foreground/90">{preview.preconditions}</p>
+                  <p className="whitespace-pre-wrap text-body-sm text-foreground/90">{!shown ? "Loading…" : shown.error ?? (shown.data?.preconditions || "None")}</p>
                 </div>
                 <div>
                   <div className="mb-2 text-micro text-subtle-foreground uppercase">Steps</div>
                   <ol className="flex flex-col divide-y divide-border rounded-lg border border-border">
-                    {preview.steps.map((s, i) => (
+                    {shown?.data && shown.data.steps.length === 0 && <li className="p-3 text-body-sm text-muted-foreground">No steps yet.</li>}
+                    {(shown?.data?.steps ?? []).map((s, i) => (
                       <li key={i} className="grid grid-cols-[24px_1fr] gap-2 p-3 text-body-sm">
                         <span className="font-mono text-caption text-muted-foreground">{i + 1}</span>
                         <div className="flex flex-col gap-1">
@@ -366,61 +419,27 @@ export function TestCasesView() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Add {planFor?.rows.length} cases to a test plan</DialogTitle>
-            <DialogDescription>Cases are added as untested runs in the plan&apos;s current cycle.</DialogDescription>
+            <DialogDescription>The cases join the plan&apos;s scope and show up in its next run.</DialogDescription>
           </DialogHeader>
-          <Select value={plan} onValueChange={setPlan}>
-            <SelectTrigger className="w-full" aria-label="Test plan"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {testPlans.filter((p) => p.status !== "archived").map((p) => (
-                <SelectItem key={p.key} value={p.key}><span className="font-mono text-caption text-muted-foreground">{p.key}</span> {p.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {planOptions.length === 0 ? (
+            <p className="text-body-sm text-muted-foreground">There are no active or draft plans in {planProject[0]}. Create one from Test plans first.</p>
+          ) : (
+            <Select value={plan} onValueChange={setPlan}>
+              <SelectTrigger className="w-full" aria-label="Test plan"><SelectValue placeholder="Choose a plan" /></SelectTrigger>
+              <SelectContent>
+                {planOptions.map((p) => (
+                  <SelectItem key={p.key} value={p.key}><span className="font-mono text-caption text-muted-foreground">{p.key}</span> {p.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setPlanFor(null)}>Cancel</Button>
-            <Button
-              onClick={() => {
-                toast.success(`${planFor?.rows.length} cases added to ${testPlans.find((p) => p.key === plan)?.name}`)
-                planFor?.clear()
-                setPlanFor(null)
-              }}
-            >
-              Add to plan
-            </Button>
+            <Button onClick={addToPlan} loading={adding} disabled={!plan}>Add to plan</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Import */}
-      <Dialog open={importOpen} onOpenChange={setImportOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Import test cases</DialogTitle>
-            <DialogDescription>Upload a CSV or a TestRail / Zephyr export. You’ll map columns before anything is created.</DialogDescription>
-          </DialogHeader>
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-border-strong bg-elevated/30 px-6 py-10 text-center transition-colors hover:border-primary/60 hover:bg-primary/[0.04] focus-within:ring-2 focus-within:ring-ring/50">
-            <Upload className="size-5 text-primary" />
-            <span className="text-body-sm font-medium text-foreground">Drop a file or click to browse</span>
-            <span className="text-caption text-muted-foreground">CSV, XLSX or XML · up to 20 MB</span>
-            <input
-              type="file"
-              accept=".csv,.xlsx,.xml"
-              className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) {
-                  toast.success(`${f.name} ready for column mapping`, { description: "Mapping opens when the import API is available." })
-                  setImportOpen(false)
-                }
-              }}
-            />
-          </label>
-          <div className="flex items-center justify-between text-caption text-muted-foreground">
-            <span>Need a template?</span>
-            <Button size="xs" variant="link" onClick={() => toast.success("Template downloaded", { description: "bugsense-test-cases-template.csv" })}>Download CSV template</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
       {confirmDialog}
     </div>
   )

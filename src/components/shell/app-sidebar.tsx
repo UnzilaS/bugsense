@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { motion, AnimatePresence } from "motion/react"
 import { ChevronsUpDown, PanelLeftClose, PanelLeftOpen, Plus, Check, Sparkles } from "lucide-react"
 
@@ -23,13 +23,8 @@ import {
 import { Progress } from "@/components/ui/progress"
 import { navGroups, type NavItem } from "./nav-config"
 import { useShell } from "./shell-provider"
+import { orgRoleLabel, useWorkspace, colorFor } from "./workspace"
 import { toast } from "sonner"
-
-const workspaces = [
-  { id: "acme", name: "Acme Payments", plan: "Business", color: "#8B7CFF" },
-  { id: "northwind", name: "Northwind Health", plan: "Team", color: "#38BDF8" },
-  { id: "lumen", name: "Lumen Labs", plan: "Free", color: "#32C98A" },
-]
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/")
@@ -96,7 +91,14 @@ function NavLink({ item, collapsed, onNavigate }: { item: NavItem; collapsed: bo
 }
 
 function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
-  const [current, setCurrent] = React.useState(workspaces[0])
+  const { org, organizations, role } = useWorkspace()
+  const router = useRouter()
+  const switchTo = (slug: string, name: string) => {
+    setOrgCookie(slug)
+    toast.success(`Switched to ${name}`)
+    router.push("/dashboard")
+    router.refresh()
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -111,8 +113,8 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
           {!collapsed && (
             <>
               <span className="flex min-w-0 flex-col">
-                <span className="truncate text-body-sm font-semibold text-foreground">{current.name}</span>
-                <span className="truncate text-caption text-muted-foreground">{current.plan} plan</span>
+                <span className="truncate text-body-sm font-semibold text-foreground">{org.name}</span>
+                <span className="truncate text-caption text-muted-foreground">{orgRoleLabel[role]}</span>
               </span>
               <ChevronsUpDown className="ml-auto size-3.5 text-muted-foreground" />
             </>
@@ -121,26 +123,24 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side={collapsed ? "right" : "bottom"} className="w-60">
         <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
-        {workspaces.map((w, i) => (
-          <DropdownMenuItem
-            key={w.id}
-            onSelect={() => {
-              setCurrent(w)
-              toast.success(`Switched to ${w.name}`)
-            }}
-          >
-            <span className="size-4 rounded-[5px]" style={{ background: w.color }} />
-            <span className="flex-1">{w.name}</span>
-            {current.id === w.id ? <Check className="size-3.5" /> : <DropdownMenuShortcut>⌘{i + 1}</DropdownMenuShortcut>}
+        {organizations.map((w) => (
+          <DropdownMenuItem key={w.id} onSelect={() => w.id !== org.id && switchTo(w.slug, w.name)}>
+            <span className="size-4 rounded-[5px]" style={{ background: colorFor(w.id) }} />
+            <span className="flex-1 truncate">{w.name}</span>
+            {org.id === w.id ? <Check className="size-3.5" /> : <DropdownMenuShortcut>{orgRoleLabel[w.role]}</DropdownMenuShortcut>}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => toast("Workspace creation opens in onboarding (coming soon)")}>
+        <DropdownMenuItem onSelect={() => toast("New workspaces are created when you sign up with Clerk", { description: "Organization creation lands with the Clerk sign-in flow." })}>
           <Plus /> Create workspace
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+/** The server picks the organization from this cookie (see server/auth/session.ts). */
+function setOrgCookie(slug: string) {
+  document.cookie = `x-bugsense-org=${encodeURIComponent(slug)}; path=/; max-age=31536000; samesite=lax`
 }
 
 export function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
@@ -163,13 +163,19 @@ export function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNa
 }
 
 function UsageCard() {
+  const { aiCredits } = useWorkspace()
+  if (!aiCredits) return null
+  const pct = aiCredits.limit ? Math.min(100, (aiCredits.used / aiCredits.limit) * 100) : 0
+  const fmt = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(n))
   return (
     <div className="rounded-lg border border-sidebar-border bg-card/60 p-3">
       <div className="flex items-center gap-1.5 text-caption font-medium text-foreground">
         <Sparkles className="size-3.5 text-primary" /> AI credits
-        <span className="ml-auto text-muted-foreground tabular-nums">7.2k / 10k</span>
+        <span className="ml-auto text-muted-foreground tabular-nums">
+          {fmt(aiCredits.used)} / {aiCredits.limit ? fmt(aiCredits.limit) : "∞"}
+        </span>
       </div>
-      <Progress value={72} className="mt-2 h-1" />
+      <Progress value={pct} className="mt-2 h-1" />
       <Link
         href="/settings/subscription"
         className="mt-2 inline-block text-caption text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
@@ -179,7 +185,6 @@ function UsageCard() {
     </div>
   )
 }
-
 export function AppSidebar() {
   const { collapsed, toggleSidebar } = useShell()
 

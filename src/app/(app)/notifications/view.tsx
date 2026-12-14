@@ -4,7 +4,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "motion/react"
 import { toast } from "sonner"
-import { BellOff, CheckCheck, Trash2, MailOpen, Mail, Settings2 } from "lucide-react"
+import { BellOff, CheckCheck, MailOpen, Settings2 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { timeAgo } from "@/lib/format"
@@ -17,8 +17,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { PageHeader, UserAvatar } from "@/components/patterns/primitives"
 import { EmptyState } from "@/components/patterns/feedback"
 import { notificationIcon } from "@/components/shell/notification-center"
-import { useNotifications } from "@/hooks/use-notifications"
-import { userById, type Notification } from "@/mocks/data"
+import { useNotifications, type AppNotification as Notification } from "@/hooks/use-notifications"
+import { usePeople } from "@/components/shell/workspace"
 
 const filters = [
   { id: "all", label: "All" },
@@ -31,9 +31,8 @@ const filters = [
   { id: "system", label: "System" },
 ] as const
 
-const NOW = Date.parse("2026-12-14T09:00:00Z")
-const bucket = (at: string) => {
-  const h = (NOW - Date.parse(at)) / 36e5
+const bucket = (at: string, now: number) => {
+  const h = (now - Date.parse(at)) / 36e5
   return h < 24 ? "Today" : h < 48 ? "Yesterday" : "Earlier"
 }
 
@@ -47,21 +46,14 @@ const prefRows = [
 
 export function NotificationsView() {
   const router = useRouter()
-  const { items, unread, markRead, markAllRead, remove, restore } = useNotifications()
+  const { items, unread, markRead, markAllRead } = useNotifications()
+  const [now] = React.useState(() => Date.now())
   const [filter, setFilter] = React.useState<(typeof filters)[number]["id"]>("all")
   const [selected, setSelected] = React.useState<string[]>([])
-  const [prefs, setPrefs] = React.useState(prefRows)
 
   const list = items.filter((n) => filter === "all" || (filter === "unread" ? !n.read : n.type === filter))
-  const groups = ["Today", "Yesterday", "Earlier"].map((g) => ({ g, rows: list.filter((n) => bucket(n.at) === g) })).filter((x) => x.rows.length)
+  const groups = ["Today", "Yesterday", "Earlier"].map((g) => ({ g, rows: list.filter((n) => bucket(n.at, now) === g) })).filter((x) => x.rows.length)
   const allChecked = list.length > 0 && list.every((n) => selected.includes(n.id))
-
-  const del = (ids: string[]) => {
-    const removed = items.filter((n) => ids.includes(n.id))
-    remove(ids)
-    setSelected((s) => s.filter((x) => !ids.includes(x)))
-    toast(`${ids.length} notification${ids.length > 1 ? "s" : ""} deleted`, { action: { label: "Undo", onClick: () => restore(removed) } })
-  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -97,9 +89,7 @@ export function NotificationsView() {
             {selected.length ? (
               <div className="flex items-center gap-1">
                 <span className="mr-2 text-body-sm text-muted-foreground">{selected.length} selected</span>
-                <Button size="xs" variant="ghost" onClick={() => { selected.forEach((id) => markRead(id, true)); setSelected([]) }}><MailOpen /> Mark read</Button>
-                <Button size="xs" variant="ghost" onClick={() => { selected.forEach((id) => markRead(id, false)); setSelected([]) }}><Mail /> Mark unread</Button>
-                <Button size="xs" variant="destructive-soft" onClick={() => del(selected)}><Trash2 /> Delete</Button>
+                <Button size="xs" variant="ghost" onClick={() => { markRead(selected); setSelected([]) }}><MailOpen /> Mark read</Button>
               </div>
             ) : (
               <span className="text-body-sm text-subtle-foreground">Select notifications to act on several at once</span>
@@ -121,8 +111,7 @@ export function NotificationsView() {
                         checked={selected.includes(n.id)}
                         onCheck={(v) => setSelected((s) => (v ? [...s, n.id] : s.filter((x) => x !== n.id)))}
                         onOpen={() => { markRead(n.id); router.push(n.href) }}
-                        onToggleRead={() => markRead(n.id, !n.read)}
-                        onDelete={() => del([n.id])}
+                        onMarkRead={() => markRead(n.id)}
                       />
                     ))}
                   </AnimatePresence>
@@ -141,25 +130,18 @@ export function NotificationsView() {
             <div className="grid grid-cols-[1fr_repeat(3,44px)] items-center gap-y-3 text-body-sm">
               <span />
               {["In-app", "Email", "Slack"].map((c) => <span key={c} className="text-center text-caption text-subtle-foreground">{c}</span>)}
-              {prefs.map((p, i) => (
+              {prefRows.map((p) => (
                 <React.Fragment key={p.id}>
                   <span>{p.label}</span>
                   {(["inApp", "email", "slack"] as const).map((ch) => (
                     <span key={ch} className="flex justify-center">
-                      <Switch
-                        size="sm"
-                        checked={p[ch]}
-                        aria-label={`${p.label} via ${ch}`}
-                        onCheckedChange={(v) => {
-                          setPrefs((s) => s.map((x, j) => (j === i ? { ...x, [ch]: v } : x)))
-                          toast.success("Preference saved", { description: `${p.label}: ${ch === "inApp" ? "in-app" : ch} ${v ? "on" : "off"}` })
-                        }}
-                      />
+                      <Switch size="sm" checked={p[ch]} disabled aria-label={`${p.label} via ${ch}`} />
                     </span>
                   ))}
                 </React.Fragment>
               ))}
             </div>
+            <p className="mt-4 text-caption text-muted-foreground">These are the workspace defaults. Personal delivery settings arrive with email and Slack notifications.</p>
           </CardContent>
         </Card>
       </div>
@@ -167,7 +149,8 @@ export function NotificationsView() {
   )
 }
 
-function Row({ n, checked, onCheck, onOpen, onToggleRead, onDelete }: { n: Notification; checked: boolean; onCheck: (v: boolean) => void; onOpen: () => void; onToggleRead: () => void; onDelete: () => void }) {
+function Row({ n, checked, onCheck, onOpen, onMarkRead }: { n: Notification; checked: boolean; onCheck: (v: boolean) => void; onOpen: () => void; onMarkRead: () => void }) {
+  const userById = usePeople()
   const meta = notificationIcon[n.type]
   const Icon = meta.icon
   const actor = n.actor ? userById(n.actor) : null
@@ -186,16 +169,14 @@ function Row({ n, checked, onCheck, onOpen, onToggleRead, onDelete }: { n: Notif
         <span className="line-clamp-2 text-body-sm text-muted-foreground">{n.body}</span>
         <span className="text-caption text-subtle-foreground">{timeAgo(n.at)}</span>
       </button>
-      <div className="flex shrink-0 gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
-        <Tooltip>
-          <TooltipTrigger asChild><Button size="icon-sm" variant="ghost" onClick={onToggleRead} aria-label={n.read ? "Mark as unread" : "Mark as read"}>{n.read ? <Mail /> : <MailOpen />}</Button></TooltipTrigger>
-          <TooltipContent>{n.read ? "Mark as unread" : "Mark as read"}</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild><Button size="icon-sm" variant="ghost" onClick={onDelete} aria-label="Delete notification"><Trash2 /></Button></TooltipTrigger>
-          <TooltipContent>Delete</TooltipContent>
-        </Tooltip>
-      </div>
+      {!n.read && (
+        <div className="flex shrink-0 gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+          <Tooltip>
+            <TooltipTrigger asChild><Button size="icon-sm" variant="ghost" onClick={onMarkRead} aria-label="Mark as read"><MailOpen /></Button></TooltipTrigger>
+            <TooltipContent>Mark as read</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
     </motion.div>
   )
 }
