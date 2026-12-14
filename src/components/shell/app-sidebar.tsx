@@ -1,0 +1,235 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
+import { motion, AnimatePresence } from "motion/react"
+import { ChevronsUpDown, PanelLeftClose, PanelLeftOpen, Plus, Check, Sparkles } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { LogoMark } from "@/components/brand/logo"
+import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Progress } from "@/components/ui/progress"
+import { navGroups, type NavItem } from "./nav-config"
+import { useShell } from "./shell-provider"
+import { toast } from "sonner"
+
+const workspaces = [
+  { id: "acme", name: "Acme Payments", plan: "Business", color: "#8B7CFF" },
+  { id: "northwind", name: "Northwind Health", plan: "Team", color: "#38BDF8" },
+  { id: "lumen", name: "Lumen Labs", plan: "Free", color: "#32C98A" },
+]
+
+function isActive(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(href + "/")
+}
+
+function NavLink({ item, collapsed, onNavigate }: { item: NavItem; collapsed: boolean; onNavigate?: () => void }) {
+  const pathname = usePathname()
+  const active = isActive(pathname, item.href)
+  const Icon = item.icon
+
+  const link = (
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "group/nav relative flex h-8 items-center gap-2.5 rounded-md px-2 text-body-sm font-medium text-sidebar-foreground/80 outline-none transition-colors",
+        "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/60",
+        active && "bg-sidebar-accent text-sidebar-accent-foreground",
+        collapsed && "justify-center px-0"
+      )}
+    >
+      {active && (
+        <motion.span
+          layoutId="nav-active"
+          className="absolute inset-y-1.5 -left-2 w-[3px] rounded-r-full bg-primary"
+          transition={{ type: "spring", stiffness: 500, damping: 38 }}
+        />
+      )}
+      <Icon
+        className={cn(
+          "size-4 shrink-0 text-muted-foreground transition-colors group-hover/nav:text-foreground",
+          active && "text-primary group-hover/nav:text-primary"
+        )}
+      />
+      {!collapsed && (
+        <>
+          <span className="truncate">{item.title}</span>
+          {item.badge && (
+            <span className="ml-auto rounded-sm bg-primary/15 px-1.5 text-micro text-primary tabular-nums">
+              {item.badge}
+            </span>
+          )}
+        </>
+      )}
+    </Link>
+  )
+
+  if (!collapsed) return link
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipContent side="right" className="flex items-center gap-2">
+        {item.title}
+        {item.shortcut && (
+          <span className="flex gap-0.5">
+            <Kbd>{item.shortcut[0].toUpperCase()}</Kbd>
+            <Kbd>{item.shortcut[1].toUpperCase()}</Kbd>
+          </span>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
+  const [current, setCurrent] = React.useState(workspaces[0])
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          className={cn(
+            "flex h-10 w-full items-center gap-2.5 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring/60",
+            collapsed && "justify-center px-0"
+          )}
+          aria-label="Switch workspace"
+        >
+          <LogoMark className="size-7 shrink-0" />
+          {!collapsed && (
+            <>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-body-sm font-semibold text-foreground">{current.name}</span>
+                <span className="truncate text-caption text-muted-foreground">{current.plan} plan</span>
+              </span>
+              <ChevronsUpDown className="ml-auto size-3.5 text-muted-foreground" />
+            </>
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side={collapsed ? "right" : "bottom"} className="w-60">
+        <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+        {workspaces.map((w, i) => (
+          <DropdownMenuItem
+            key={w.id}
+            onSelect={() => {
+              setCurrent(w)
+              toast.success(`Switched to ${w.name}`)
+            }}
+          >
+            <span className="size-4 rounded-[5px]" style={{ background: w.color }} />
+            <span className="flex-1">{w.name}</span>
+            {current.id === w.id ? <Check className="size-3.5" /> : <DropdownMenuShortcut>⌘{i + 1}</DropdownMenuShortcut>}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => toast("Workspace creation opens in onboarding (coming soon)")}>
+          <Plus /> Create workspace
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  return (
+    <nav aria-label="Main" className="flex flex-col gap-5">
+      {navGroups.map((group) => (
+        <div key={group.label} className="flex flex-col gap-0.5">
+          {collapsed ? (
+            <div className="mx-auto mb-1 h-px w-5 bg-sidebar-border first:hidden" />
+          ) : (
+            <div className="mb-1 px-2 text-micro text-subtle-foreground uppercase">{group.label}</div>
+          )}
+          {group.items.map((item) => (
+            <NavLink key={item.href} item={item} collapsed={collapsed} onNavigate={onNavigate} />
+          ))}
+        </div>
+      ))}
+    </nav>
+  )
+}
+
+function UsageCard() {
+  return (
+    <div className="rounded-lg border border-sidebar-border bg-card/60 p-3">
+      <div className="flex items-center gap-1.5 text-caption font-medium text-foreground">
+        <Sparkles className="size-3.5 text-primary" /> AI credits
+        <span className="ml-auto text-muted-foreground tabular-nums">7.2k / 10k</span>
+      </div>
+      <Progress value={72} className="mt-2 h-1" />
+      <Link
+        href="/settings/subscription"
+        className="mt-2 inline-block text-caption text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+      >
+        Manage plan
+      </Link>
+    </div>
+  )
+}
+
+export function AppSidebar() {
+  const { collapsed, toggleSidebar } = useShell()
+
+  return (
+    <motion.aside
+      initial={false}
+      animate={{ width: collapsed ? 56 : 240 }}
+      transition={{ type: "spring", stiffness: 420, damping: 40 }}
+      className="sticky top-0 z-30 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex"
+      aria-label="Sidebar"
+    >
+      <div className={cn("flex h-(--spacing-topbar) items-center border-b border-sidebar-border px-2.5", collapsed && "px-2")}>
+        <WorkspaceSwitcher collapsed={collapsed} />
+      </div>
+
+      <div className={cn("flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-4", collapsed && "px-2")}>
+        <SidebarNav collapsed={collapsed} />
+      </div>
+
+      <div className={cn("flex flex-col gap-2 border-t border-sidebar-border p-2.5", collapsed && "items-center p-2")}>
+        <AnimatePresence initial={false}>
+          {!collapsed && (
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+            >
+              <UsageCard />
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size={collapsed ? "icon" : "sm"}
+              onClick={toggleSidebar}
+              className={cn(!collapsed && "justify-start")}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}            >
+              {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+              {!collapsed && <span>Collapse</span>}
+              {!collapsed && <Kbd className="ml-auto">[</Kbd>}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">
+            {collapsed ? "Expand" : "Collapse"} sidebar <Kbd>[</Kbd>
+          </TooltipContent>
+        </Tooltip>
+      </div>
+    </motion.aside>
+  )
+}

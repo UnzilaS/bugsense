@@ -1,0 +1,127 @@
+// BugSense database schema (Prisma ORM 7). See docs/DATABASE_DESIGN.md.
+// Phase 0 holds only the tenancy core. Later phases add their modules' models.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum ProjectRole {
+  QA_LEAD
+  QA_ENGINEER
+  DEVELOPER
+  PRODUCT
+  VIEWER
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ActorType {
+  USER
+  API_KEY
+  SYSTEM
+}
+
+/// Mirror of the Clerk user (synced by webhook).
+model User {
+  id             String           @id @default(uuid(7))
+  clerkUserId    String           @unique
+  email          String           @unique
+  name           String?
+  avatarUrl      String?
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @db.Timestamptz
+  memberships    Membership[]
+  projectMembers ProjectMember[]
+}
+
+/// Tenant root. Mirror of the Clerk organization.
+model Organization {
+  id                   String          @id @default(uuid(7))
+  clerkOrgId           String?         @unique
+  name                 String
+  slug                 String          @unique
+  aiMonthlyTokenBudget Int             @default(2000000)
+  settings             Json            @default("{}")
+  createdAt            DateTime        @default(now()) @db.Timestamptz
+  updatedAt            DateTime        @updatedAt @db.Timestamptz
+  deletedAt            DateTime?       @db.Timestamptz
+  memberships          Membership[]
+  projects             Project[]
+  projectMembers       ProjectMember[]
+  auditLogs            AuditLog[]
+}
+
+model Membership {
+  id             String       @id @default(uuid(7))
+  organizationId String
+  userId         String
+  role           OrgRole      @default(MEMBER)
+  createdAt      DateTime     @default(now()) @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Project {
+  id             String          @id @default(uuid(7))
+  organizationId String
+  key            String
+  name           String
+  description    String?
+  status         ProjectStatus   @default(ACTIVE)
+  createdAt      DateTime        @default(now()) @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @db.Timestamptz
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members        ProjectMember[]
+
+  @@unique([organizationId, key])
+  @@index([organizationId, status])
+}
+
+model ProjectMember {
+  id             String       @id @default(uuid(7))
+  organizationId String
+  projectId      String
+  userId         String
+  role           ProjectRole
+  createdAt      DateTime     @default(now()) @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([organizationId, userId])
+}
+
+/// Append-only.
+model AuditLog {
+  id             String       @id @default(uuid(7))
+  organizationId String
+  actorId        String?
+  actorType      ActorType    @default(USER)
+  action         String
+  entityType     String
+  entityId       String?
+  metadata       Json         @default("{}")
+  createdAt      DateTime     @default(now()) @db.Timestamptz
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+}
