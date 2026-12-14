@@ -25,15 +25,16 @@ const serverSchema = z
     S3_SECRET_ACCESS_KEY: z.string().optional(),
     NEXT_PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
   })
-  .refine((e) => !(e.NODE_ENV === "production" && e.AUTH_DEV_USER_EMAIL), {
-    message: "AUTH_DEV_USER_EMAIL must not be set in production",
-    path: ["AUTH_DEV_USER_EMAIL"],
-  });
+  // The dev login never works in production. It is dropped there instead of failing,
+  // so `next build` / `next start` still run with a developer's .env.local in place.
+  .transform((e) => (e.NODE_ENV === "production" ? { ...e, AUTH_DEV_USER_EMAIL: undefined } : e));
 
 export type ServerEnv = z.infer<typeof serverSchema>;
 
 export function parseEnv(source: Record<string, string | undefined>): ServerEnv {
-  const result = serverSchema.safeParse(source);
+  // Treat empty values (KEY="" in .env files) as unset.
+  const cleaned = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined && v.trim() !== ""));
+  const result = serverSchema.safeParse(cleaned);
   if (!result.success) {
     const issues = result.error.issues
       .map((i) => `  ${i.path.join(".")}: ${i.message}`)
