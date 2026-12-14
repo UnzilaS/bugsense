@@ -1,7 +1,9 @@
 "use server"
 
 import { getRequirement } from "@/modules/requirements/queries"
-import { getTestCase } from "@/modules/test-cases/queries"
+import { getTestCase, listTestCases } from "@/modules/test-cases/queries"
+import { getTestPlan } from "@/modules/test-plans/queries"
+import { getExecution } from "@/modules/test-runs/queries"
 import { AppError } from "@/core/errors"
 import type { ActionResult } from "@/shared/types"
 import { projectOf } from "./keys"
@@ -51,6 +53,62 @@ export async function testCaseDetail(key: string) {
       folder: c.folder,
       tags: c.tags,
       isRegression: c.isRegression,
+    }
+  })
+}
+export async function testPlanDetail(key: string) {
+  return wrap(async () => {
+    const p = await getTestPlan(projectOf(key), key)
+    return {
+      key: p.key,
+      description: p.description ?? "",
+      caseKeys: p.cases.map((c) => c.key),
+      cases: p.cases.slice(0, 50).map((c) => ({ key: c.key, title: c.title, priority: c.priority.toLowerCase() })),
+      runs: p.runs.map((r) => ({
+        id: r.id,
+        name: r.name,
+        environment: r.environment,
+        status: r.status,
+        startedAt: r.startedAt ? String(r.startedAt) : null,
+        counts: r.counts,
+      })),
+      can: p.can,
+    }
+  })
+}
+
+/** Case keys for a new plan's scope: every ready case, or the regression set. */
+export async function scopeCaseKeys(projectKey: string, scope: "ready" | "regression" | "none") {
+  return wrap(async () => {
+    if (scope === "none") return [] as string[]
+    const filters = scope === "ready" ? { status: "READY" } : { isRegression: "true" }
+    const keys: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = await listTestCases(projectKey, { limit: 200, filters, cursor })
+      keys.push(...page.items.map((c) => c.key))
+      cursor = page.nextCursor ?? undefined
+    } while (cursor && keys.length < 2000)
+    return keys
+  })
+}
+/** One execution for the runner: the case version's steps with any recorded results. */
+export async function executionDetail(executionId: string) {
+  return wrap(async () => {
+    const e = await getExecution(executionId)
+    return {
+      id: e.id,
+      status: e.status,
+      notes: e.notes ?? "",
+      actualResult: e.actualResult ?? "",
+      durationSec: e.durationSec ?? 0,
+      preconditions: e.preconditions ?? "",
+      testData: e.testData ?? "",
+      version: e.testCase.version,
+      type: e.testCase.type,
+      steps: e.steps.map((s) => ({ id: s.id, action: s.action, expected: s.expectedResult, testData: s.testData ?? "", status: s.status, actualResult: s.actualResult ?? "" })),
+      defects: e.defects.map((d) => ({ key: d.key, title: d.title, status: d.status.toLowerCase() })),
+      can: e.can,
     }
   })
 }
