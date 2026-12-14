@@ -8,15 +8,15 @@ const hasDb = !!process.env.DATABASE_URL;
 describe.skipIf(!hasDb)("forTenant (integration)", () => {
   // Imported in beforeAll, not in the describe body: Vitest still runs a skipped
   // describe body to collect tests, and loading the client needs DATABASE_URL.
-  let prisma: (typeof import("@/lib/db"))["prisma"];
-  let forTenant: (typeof import("@/core/tenancy/tenant-db"))["forTenant"];
+  let prisma: (typeof import("@/server/db/client"))["prisma"];
+  let forTenant: (typeof import("@/server/db/tenant"))["forTenant"];
   const suffix = Date.now().toString(36);
   let orgA = "";
   let orgB = "";
 
   beforeAll(async () => {
-    ({ prisma } = await import("@/lib/db"));
-    ({ forTenant } = await import("@/core/tenancy/tenant-db"));
+    ({ prisma } = await import("@/server/db/client"));
+    ({ forTenant } = await import("@/server/db/tenant"));
     orgA = (await prisma.organization.create({ data: { name: "A", slug: `a-${suffix}` } })).id;
     orgB = (await prisma.organization.create({ data: { name: "B", slug: `b-${suffix}` } })).id;
     await prisma.project.create({ data: { organizationId: orgB, key: "SEC", name: "Secret" } });
@@ -51,8 +51,9 @@ describe.skipIf(!hasDb)("forTenant (integration)", () => {
 
   it("throws when a query names another organization", async () => {
     const db = forTenant({ userId: "u1", organizationId: orgA });
-    await expect(db.project.findMany({ where: { organizationId: orgB } })).rejects.toThrow(
-      /another organization/,
-    );
+    await expect(db.project.findMany({ where: { organizationId: orgB } })).rejects.toMatchObject({
+      name: "TenancyViolationError",
+      code: "NOT_FOUND",
+    });
   });
 });

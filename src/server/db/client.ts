@@ -5,7 +5,7 @@ import { env } from "@/env";
 
 /**
  * Raw Prisma client. Application code should use `forTenant(ctx)` from
- * `@/core/tenancy/tenant-db` instead, so every query is scoped to one organization.
+ * `@/server/db/tenant` instead, so every query is scoped to one organization.
  * Use this client directly only for cross-tenant system work (webhooks, jobs, migrations).
  */
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
