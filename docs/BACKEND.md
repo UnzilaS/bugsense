@@ -185,3 +185,16 @@ Everything in the table below reads and writes the database, with authorization 
 | GET | `/api/v1/tasks` | `tasks.getMyTasks` |
 
 85 operations.
+
+## 7. Known gaps (not built yet)
+
+Found while wiring the frontend. None of these exist in the API today:
+
+- AI worker that runs the Claude call (the studio polls until `completeGeneration` runs); PR/diff input for AI regression selection; deleting AI generations.
+- Notifications: delete, mark unread, preferences.
+- Project settings switches; assigning projects on invite and resending invites.
+- Defect attachment upload (bytes to storage); test case import; single-case ad-hoc runs; a flaky-case list.
+- Stored execution reports and report schedules.
+- Integration OAuth flows and webhook test-send.
+- Billing portal and plan changes (Stripe); profile editing, workspace delete and ownership transfer (Clerk).
+- `getMyTasks` links use `/projects/:key/...` paths; the frontend remaps them to its own routes.
