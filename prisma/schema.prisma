@@ -1,5 +1,16 @@
-// BugSense database schema (Prisma ORM 7). See docs/DATABASE_DESIGN.md.
-// Phase 0 holds only the tenancy core. Later phases add their modules' models.
+// BugSense database schema (Prisma ORM 7, PostgreSQL).
+// Documentation: docs/DATABASE.md. Design rationale: docs/DATABASE_DESIGN.md.
+//
+// Tenant isolation rules
+// - Every tenant row carries `organizationId`.
+// - Required relations between tenant rows use composite foreign keys
+//   (organizationId, <parent>Id) -> parent(organizationId, id), so Postgres itself
+//   rejects a child row that points at a parent in another organization.
+// - Application code reaches tenant rows only through `forTenant(ctx)`, which adds
+//   `organizationId` to every query (src/server/db/tenant.ts).
+//
+// Soft deletion: `deletedAt` on user-facing artifacts that people may want back
+// (projects, requirements, test cases, plans, defects, comments, suites, AI conversations).
 
 generator client {
   provider = "prisma-client"
@@ -9,6 +20,8 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// ============================================================== enums
 
 enum OrgRole {
   OWNER
@@ -25,9 +38,149 @@ enum ProjectRole {
   VIEWER
 }
 
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  DEACTIVATED
+}
+
 enum ProjectStatus {
   ACTIVE
   ARCHIVED
+}
+
+enum Priority {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum RequirementType {
+  EPIC
+  FEATURE
+  STORY
+  BUG_FIX
+  NON_FUNCTIONAL
+}
+
+enum RequirementStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  IMPLEMENTED
+  DEPRECATED
+}
+
+enum TestCaseType {
+  FUNCTIONAL
+  NEGATIVE
+  BOUNDARY
+  SECURITY
+  PERFORMANCE
+  ACCESSIBILITY
+  USABILITY
+}
+
+enum TestCaseStatus {
+  DRAFT
+  READY
+  DEPRECATED
+}
+
+enum AutomationStatus {
+  MANUAL
+  AUTOMATED
+  TO_AUTOMATE
+}
+
+enum ArtifactSource {
+  MANUAL
+  AI
+  IMPORT
+}
+
+enum TestPlanStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum TestRunStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  ABORTED
+}
+
+enum ExecutionStatus {
+  UNTESTED
+  IN_PROGRESS
+  PASSED
+  FAILED
+  BLOCKED
+  SKIPPED
+}
+
+enum Severity {
+  BLOCKER
+  CRITICAL
+  MAJOR
+  MINOR
+  TRIVIAL
+}
+
+enum DefectStatus {
+  NEW
+  TRIAGED
+  IN_PROGRESS
+  IN_REVIEW
+  RESOLVED
+  READY_FOR_RETEST
+  VERIFIED
+  CLOSED
+  REOPENED
+  WONT_FIX
+  DUPLICATE
+}
+
+enum RegressionSuiteKind {
+  STATIC
+  RULE_BASED
+  AI_SELECTED
+}
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum AiGenerationKind {
+  TEST_CASES
+  EDGE_CASES
+  DEFECT_DRAFT
+  REGRESSION_SELECTION
+  REQUIREMENT_REVIEW
+  RISK_ANALYSIS
+}
+
+enum AiGenerationStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  PARTIALLY_ACCEPTED
+  FAILED
+}
+
+enum NotificationType {
+  MENTION
+  ASSIGNMENT
+  DEFECT
+  AI
+  RUN
+  SYSTEM
 }
 
 enum ActorType {
@@ -36,92 +189,851 @@ enum ActorType {
   SYSTEM
 }
 
-/// Mirror of the Clerk user (synced by webhook).
+enum IntegrationProvider {
+  JIRA
+  GITHUB
+  GITLAB
+  SLACK
+  MICROSOFT_TEAMS
+  JENKINS
+  GITHUB_ACTIONS
+  WEBHOOK
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+enum PlanTier {
+  FREE
+  TEAM
+  BUSINESS
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+enum CounterEntity {
+  REQUIREMENT
+  TEST_CASE
+  TEST_PLAN
+  DEFECT
+}
+
+// ============================================================== identity & tenancy
+
+/// Global identity (not tenant-scoped). Mirror of the Clerk user, synced by webhook.
 model User {
-  id             String           @id @default(uuid(7))
-  clerkUserId    String           @unique
-  email          String           @unique
-  name           String?
-  avatarUrl      String?
-  createdAt      DateTime         @default(now()) @db.Timestamptz
-  updatedAt      DateTime         @updatedAt @db.Timestamptz
-  memberships    Membership[]
-  projectMembers ProjectMember[]
+  id          String    @id @default(uuid(7))
+  clerkUserId String?   @unique
+  email       String    @unique
+  name        String
+  title       String?
+  avatarUrl   String?
+  timezone    String    @default("UTC")
+  lastSeenAt  DateTime? @db.Timestamptz
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  memberships        OrganizationMembership[]
+  projectMemberships ProjectMembership[]
+  notifications      Notification[]
+  projectStars       ProjectStar[]
 }
 
 /// Tenant root. Mirror of the Clerk organization.
 model Organization {
-  id                   String          @id @default(uuid(7))
-  clerkOrgId           String?         @unique
+  id                   String    @id @default(uuid(7))
+  clerkOrgId           String?   @unique
   name                 String
-  slug                 String          @unique
-  aiMonthlyTokenBudget Int             @default(2000000)
-  settings             Json            @default("{}")
-  createdAt            DateTime        @default(now()) @db.Timestamptz
-  updatedAt            DateTime        @updatedAt @db.Timestamptz
-  deletedAt            DateTime?       @db.Timestamptz
-  memberships          Membership[]
+  slug                 String    @unique
+  aiMonthlyTokenBudget Int       @default(2000000)
+  settings             Json      @default("{}")
+  createdAt            DateTime  @default(now()) @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @db.Timestamptz
+  deletedAt            DateTime? @db.Timestamptz
+
+  memberships          OrganizationMembership[]
   projects             Project[]
-  projectMembers       ProjectMember[]
-  auditLogs            AuditLog[]
+  projectMemberships   ProjectMembership[]
+  projectStars         ProjectStar[]
+  counters             ProjectCounter[]
+  requirements         Requirement[]
+  requirementVersions  RequirementVersion[]
+  testCases            TestCase[]
+  testCaseVersions     TestCaseVersion[]
+  testSteps            TestStep[]
+  requirementTestCases RequirementTestCase[]
+  testPlans            TestPlan[]
+  testPlanCases        TestPlanCase[]
+  testRuns             TestRun[]
+  testExecutions       TestExecution[]
+  testStepExecutions   TestStepExecution[]
+  defects              Defect[]
+  defectComments       DefectComment[]
+  defectAttachments    DefectAttachment[]
+  regressionSuites     RegressionSuite[]
+  regressionSuiteCases RegressionSuiteCase[]
+  aiConversations      AIConversation[]
+  aiMessages           AIMessage[]
+  aiGenerations        AIGeneration[]
+  aiUsage              AIUsage[]
+  notifications        Notification[]
+  activityLogs         ActivityLog[]
+  integrations         Integration[]
+  subscription         Subscription?
+  invoices             Invoice[]
 }
 
-model Membership {
-  id             String       @id @default(uuid(7))
+model OrganizationMembership {
+  id             String           @id @default(uuid(7))
   organizationId String
   userId         String
-  role           OrgRole      @default(MEMBER)
-  createdAt      DateTime     @default(now()) @db.Timestamptz
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrgRole          @default(MEMBER)
+  status         MembershipStatus @default(ACTIVE)
+  invitedById    String?
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, userId])
   @@index([userId])
 }
 
 model Project {
-  id             String          @id @default(uuid(7))
+  id             String        @id @default(uuid(7))
   organizationId String
-  key            String
+  key            String        @db.VarChar(10)
   name           String
   description    String?
-  status         ProjectStatus   @default(ACTIVE)
-  createdAt      DateTime        @default(now()) @db.Timestamptz
-  updatedAt      DateTime        @updatedAt @db.Timestamptz
-  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  members        ProjectMember[]
+  color          String?       @db.VarChar(9)
+  status         ProjectStatus @default(ACTIVE)
+  currentRelease String?
+  leadId         String?
+  createdById    String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz
+  updatedAt      DateTime      @updatedAt @db.Timestamptz
+  deletedAt      DateTime?     @db.Timestamptz
 
+  organization     Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members          ProjectMembership[]
+  counters         ProjectCounter[]
+  requirements     Requirement[]
+  testCases        TestCase[]
+  testPlans        TestPlan[]
+  testRuns         TestRun[]
+  defects          Defect[]
+  regressionSuites RegressionSuite[]
+  aiConversations  AIConversation[]
+  aiGenerations    AIGeneration[]
+  activityLogs     ActivityLog[]
+  stars            ProjectStar[]
+
+  @@unique([organizationId, id])
   @@unique([organizationId, key])
   @@index([organizationId, status])
 }
 
-model ProjectMember {
-  id             String       @id @default(uuid(7))
+model ProjectMembership {
+  id             String      @id @default(uuid(7))
   organizationId String
   projectId      String
   userId         String
   role           ProjectRole
-  createdAt      DateTime     @default(now()) @db.Timestamptz
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime    @default(now()) @db.Timestamptz
+  updatedAt      DateTime    @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, userId])
   @@index([organizationId, userId])
 }
 
-/// Append-only.
-model AuditLog {
-  id             String       @id @default(uuid(7))
+/// A user's favourite projects (shown first in the sidebar).
+model ProjectStar {
   organizationId String
+  projectId      String
+  userId         String
+  createdAt      DateTime @default(now()) @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([organizationId, userId])
+}
+
+/// Per-project sequence for human keys such as PAY-R-12, PAY-TC-104, PAY-D-7.
+model ProjectCounter {
+  organizationId String
+  projectId      String
+  entity         CounterEntity
+  next           Int           @default(1)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+
+  @@id([projectId, entity])
+}
+
+// ============================================================== requirements
+
+model Requirement {
+  id             String            @id @default(uuid(7))
+  organizationId String
+  projectId      String
+  key            String
+  number         Int
+  type           RequirementType   @default(STORY)
+  status         RequirementStatus @default(DRAFT)
+  priority       Priority          @default(MEDIUM)
+  module         String?
+  parentId       String?
+  ownerId        String?
+  externalRef    String?
+  aiQualityScore Int?
+  /// Mirrors the latest RequirementVersion.version.
+  currentVersion Int               @default(1)
+  title          String
+  createdById    String?
+  createdAt      DateTime          @default(now()) @db.Timestamptz
+  updatedAt      DateTime          @updatedAt @db.Timestamptz
+  deletedAt      DateTime?         @db.Timestamptz
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project               @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  parent       Requirement?          @relation("RequirementHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children     Requirement[]         @relation("RequirementHierarchy")
+  versions     RequirementVersion[]
+  testCases    RequirementTestCase[]
+  defects      Defect[]
+  generations  AIGeneration[]
+
+  @@unique([organizationId, id])
+  @@unique([projectId, number])
+  @@unique([projectId, key])
+  @@index([organizationId, projectId, status])
+  @@index([organizationId, projectId, deletedAt])
+}
+
+/// Immutable snapshot of a requirement's content.
+model RequirementVersion {
+  id                 String   @id @default(uuid(7))
+  organizationId     String
+  requirementId      String
+  version            Int
+  title              String
+  description        String?
+  /// Acceptance criteria, one string per criterion, in order.
+  acceptanceCriteria Json     @default("[]")
+  changeNote         String?
+  createdById        String?
+  createdAt          DateTime @default(now()) @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requirement  Requirement  @relation(fields: [organizationId, requirementId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([requirementId, version])
+  @@index([organizationId])
+}
+
+// ============================================================== test cases
+
+model TestCase {
+  id             String           @id @default(uuid(7))
+  organizationId String
+  projectId      String
+  key            String
+  number         Int
+  title          String
+  type           TestCaseType     @default(FUNCTIONAL)
+  priority       Priority         @default(MEDIUM)
+  status         TestCaseStatus   @default(DRAFT)
+  automation     AutomationStatus @default(MANUAL)
+  source         ArtifactSource   @default(MANUAL)
+  module         String?
+  folder         String?
+  tags           String[]         @default([])
+  ownerId        String?
+  /// Set when a linked requirement changes after this case was written.
+  needsReview    Boolean          @default(false)
+  isRegression   Boolean          @default(false)
+  /// Mirrors the latest TestCaseVersion.version.
+  currentVersion Int              @default(1)
+  createdById    String?
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @db.Timestamptz
+  deletedAt      DateTime?        @db.Timestamptz
+
+  organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project         Project               @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  versions        TestCaseVersion[]
+  requirements    RequirementTestCase[]
+  planCases       TestPlanCase[]
+  executions      TestExecution[]
+  defects         Defect[]
+  regressionCases RegressionSuiteCase[]
+
+  @@unique([organizationId, id])
+  @@unique([projectId, number])
+  @@unique([projectId, key])
+  @@index([organizationId, projectId, status])
+  @@index([organizationId, projectId, deletedAt])
+}
+
+/// Immutable snapshot of a test case. Executions point at the version that was run.
+model TestCaseVersion {
+  id               String   @id @default(uuid(7))
+  organizationId   String
+  testCaseId       String
+  version          Int
+  title            String
+  preconditions    String?
+  testData         String?
+  estimatedMinutes Int?
+  changeNote       String?
+  aiGenerationId   String?
+  createdById      String?
+  createdAt        DateTime @default(now()) @db.Timestamptz
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  testCase     TestCase        @relation(fields: [organizationId, testCaseId], references: [organizationId, id], onDelete: Cascade)
+  steps        TestStep[]
+  executions   TestExecution[]
+
+  @@unique([organizationId, id])
+  @@unique([testCaseId, version])
+}
+
+model TestStep {
+  id                String   @id @default(uuid(7))
+  organizationId    String
+  testCaseVersionId String
+  position          Int
+  action            String
+  expectedResult    String
+  testData          String?
+  createdAt         DateTime @default(now()) @db.Timestamptz
+  updatedAt         DateTime @updatedAt @db.Timestamptz
+
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  testCaseVersion TestCaseVersion     @relation(fields: [organizationId, testCaseVersionId], references: [organizationId, id], onDelete: Cascade)
+  stepExecutions  TestStepExecution[]
+
+  @@unique([organizationId, id])
+  @@unique([testCaseVersionId, position])
+}
+
+/// Traceability: which test cases cover which requirements.
+model RequirementTestCase {
+  organizationId String
+  requirementId  String
+  testCaseId     String
+  createdAt      DateTime @default(now()) @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requirement  Requirement  @relation(fields: [organizationId, requirementId], references: [organizationId, id], onDelete: Cascade)
+  testCase     TestCase     @relation(fields: [organizationId, testCaseId], references: [organizationId, id], onDelete: Cascade)
+
+  @@id([requirementId, testCaseId])
+  @@index([organizationId, testCaseId])
+}
+
+// ============================================================== planning & execution
+
+model TestPlan {
+  id             String         @id @default(uuid(7))
+  organizationId String
+  projectId      String
+  key            String
+  number         Int
+  name           String
+  description    String?
+  release        String?
+  status         TestPlanStatus @default(DRAFT)
+  environments   String[]       @default([])
+  startDate      DateTime?      @db.Date
+  endDate        DateTime?      @db.Date
+  ownerId        String?
+  createdById    String?
+  createdAt      DateTime       @default(now()) @db.Timestamptz
+  updatedAt      DateTime       @updatedAt @db.Timestamptz
+  deletedAt      DateTime?      @db.Timestamptz
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project        @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  cases        TestPlanCase[]
+  runs         TestRun[]
+
+  @@unique([organizationId, id])
+  @@unique([projectId, number])
+  @@unique([projectId, key])
+  @@index([organizationId, projectId, status])
+}
+
+/// Scope of a plan: which test cases it includes and who is assigned by default.
+model TestPlanCase {
+  id             String   @id @default(uuid(7))
+  organizationId String
+  testPlanId     String
+  testCaseId     String
+  assigneeId     String?
+  position       Int      @default(0)
+  createdAt      DateTime @default(now()) @db.Timestamptz
+  updatedAt      DateTime @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  testPlan     TestPlan     @relation(fields: [organizationId, testPlanId], references: [organizationId, id], onDelete: Cascade)
+  testCase     TestCase     @relation(fields: [organizationId, testCaseId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([testPlanId, testCaseId])
+  @@index([organizationId, testCaseId])
+}
+
+/// One pass over a plan's scope (or a regression suite) in one environment/build.
+model TestRun {
+  id                String        @id @default(uuid(7))
+  organizationId    String
+  projectId         String
+  testPlanId        String?
+  regressionSuiteId String?
+  name              String
+  environment       String?
+  buildVersion      String?
+  status            TestRunStatus @default(NOT_STARTED)
+  startedAt         DateTime?     @db.Timestamptz
+  completedAt       DateTime?     @db.Timestamptz
+  createdById       String?
+  createdAt         DateTime      @default(now()) @db.Timestamptz
+  updatedAt         DateTime      @updatedAt @db.Timestamptz
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project         Project          @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  testPlan        TestPlan?        @relation(fields: [testPlanId], references: [id], onDelete: SetNull)
+  regressionSuite RegressionSuite? @relation(fields: [regressionSuiteId], references: [id], onDelete: SetNull)
+  executions      TestExecution[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, projectId, status])
+  @@index([testPlanId])
+}
+
+/// One test case inside one run. Points at the exact case version executed.
+model TestExecution {
+  id                String          @id @default(uuid(7))
+  organizationId    String
+  testRunId         String
+  testCaseId        String
+  testCaseVersionId String
+  assigneeId        String?
+  status            ExecutionStatus @default(UNTESTED)
+  actualResult      String?
+  notes             String?
+  durationSec       Int?
+  executedById      String?
+  executedAt        DateTime?       @db.Timestamptz
+  createdAt         DateTime        @default(now()) @db.Timestamptz
+  updatedAt         DateTime        @updatedAt @db.Timestamptz
+
+  organization    Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  testRun         TestRun             @relation(fields: [organizationId, testRunId], references: [organizationId, id], onDelete: Cascade)
+  testCase        TestCase            @relation(fields: [organizationId, testCaseId], references: [organizationId, id], onDelete: Cascade)
+  testCaseVersion TestCaseVersion     @relation(fields: [organizationId, testCaseVersionId], references: [organizationId, id], onDelete: Restrict)
+  stepExecutions  TestStepExecution[]
+  defects         Defect[]
+
+  @@unique([organizationId, id])
+  @@unique([testRunId, testCaseId])
+  @@index([organizationId, assigneeId, status])
+  @@index([organizationId, testCaseId, executedAt])
+}
+
+model TestStepExecution {
+  id              String          @id @default(uuid(7))
+  organizationId  String
+  testExecutionId String
+  testStepId      String
+  status          ExecutionStatus @default(UNTESTED)
+  actualResult    String?
+  createdAt       DateTime        @default(now()) @db.Timestamptz
+  updatedAt       DateTime        @updatedAt @db.Timestamptz
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  testExecution TestExecution @relation(fields: [organizationId, testExecutionId], references: [organizationId, id], onDelete: Cascade)
+  testStep      TestStep      @relation(fields: [organizationId, testStepId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([testExecutionId, testStepId])
+  @@index([organizationId])
+}
+
+// ============================================================== defects
+
+model Defect {
+  id               String       @id @default(uuid(7))
+  organizationId   String
+  projectId        String
+  key              String
+  number           Int
+  title            String
+  description      String?
+  stepsToReproduce Json         @default("[]")
+  expectedResult   String?
+  actualResult     String?
+  severity         Severity     @default(MAJOR)
+  priority         Priority     @default(MEDIUM)
+  status           DefectStatus @default(NEW)
+  module           String?
+  environment      String?
+  foundInBuild     String?
+  fixedInBuild     String?
+  labels           String[]     @default([])
+  assigneeId       String?
+  reporterId       String?
+  testExecutionId  String?
+  testCaseId       String?
+  requirementId    String?
+  duplicateOfId    String?
+  aiDrafted        Boolean      @default(false)
+  resolvedAt       DateTime?    @db.Timestamptz
+  closedAt         DateTime?    @db.Timestamptz
+  createdAt        DateTime     @default(now()) @db.Timestamptz
+  updatedAt        DateTime     @updatedAt @db.Timestamptz
+  deletedAt        DateTime?    @db.Timestamptz
+
+  organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project       Project            @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  testExecution TestExecution?     @relation(fields: [testExecutionId], references: [id], onDelete: SetNull)
+  testCase      TestCase?          @relation(fields: [testCaseId], references: [id], onDelete: SetNull)
+  requirement   Requirement?       @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  duplicateOf   Defect?            @relation("DefectDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates    Defect[]           @relation("DefectDuplicates")
+  comments      DefectComment[]
+  attachments   DefectAttachment[]
+
+  @@unique([organizationId, id])
+  @@unique([projectId, number])
+  @@unique([projectId, key])
+  @@index([organizationId, projectId, status, severity])
+  @@index([organizationId, assigneeId, status])
+  @@index([organizationId, projectId, createdAt])
+}
+
+model DefectComment {
+  id             String    @id @default(uuid(7))
+  organizationId String
+  defectId       String
+  authorId       String?
+  body           String
+  mentions       String[]  @default([])
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+  deletedAt      DateTime? @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  defect       Defect       @relation(fields: [organizationId, defectId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, defectId, createdAt])
+}
+
+/// File metadata. The bytes live in object storage (R2/S3) under `storageKey`.
+model DefectAttachment {
+  id             String   @id @default(uuid(7))
+  organizationId String
+  defectId       String
+  fileName       String
+  mimeType       String
+  sizeBytes      Int
+  storageKey     String   @unique
+  checksum       String?
+  uploadedById   String?
+  createdAt      DateTime @default(now()) @db.Timestamptz
+  updatedAt      DateTime @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  defect       Defect       @relation(fields: [organizationId, defectId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, defectId])
+}
+
+// ============================================================== regression
+
+model RegressionSuite {
+  id             String              @id @default(uuid(7))
+  organizationId String
+  projectId      String
+  name           String
+  description    String?
+  kind           RegressionSuiteKind @default(STATIC)
+  /// Filter for RULE_BASED suites, e.g. {"priority":["CRITICAL","HIGH"],"modules":["Checkout"]}.
+  rule           Json?
+  ownerId        String?
+  createdById    String?
+  createdAt      DateTime            @default(now()) @db.Timestamptz
+  updatedAt      DateTime            @updatedAt @db.Timestamptz
+  deletedAt      DateTime?           @db.Timestamptz
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project               @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  cases        RegressionSuiteCase[]
+  runs         TestRun[]
+
+  @@unique([organizationId, id])
+  @@unique([projectId, name])
+  @@index([organizationId, projectId])
+}
+
+model RegressionSuiteCase {
+  id                String   @id @default(uuid(7))
+  organizationId    String
+  regressionSuiteId String
+  testCaseId        String
+  reason            String?
+  /// 0..1, set by AI regression selection.
+  riskScore         Float?
+  position          Int      @default(0)
+  addedById         String?
+  createdAt         DateTime @default(now()) @db.Timestamptz
+  updatedAt         DateTime @updatedAt @db.Timestamptz
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  regressionSuite RegressionSuite @relation(fields: [organizationId, regressionSuiteId], references: [organizationId, id], onDelete: Cascade)
+  testCase        TestCase        @relation(fields: [organizationId, testCaseId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([regressionSuiteId, testCaseId])
+  @@index([organizationId, testCaseId])
+}
+
+// ============================================================== AI
+
+model AIConversation {
+  id             String    @id @default(uuid(7))
+  organizationId String
+  projectId      String?
+  userId         String
+  title          String
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+  deletedAt      DateTime? @db.Timestamptz
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  messages     AIMessage[]
+  generations  AIGeneration[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, userId, updatedAt])
+}
+
+model AIMessage {
+  id             String        @id @default(uuid(7))
+  organizationId String
+  conversationId String
+  role           AiMessageRole
+  content        String
+  model          String?
+  inputTokens    Int?
+  outputTokens   Int?
+  createdAt      DateTime      @default(now()) @db.Timestamptz
+  updatedAt      DateTime      @updatedAt @db.Timestamptz
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation AIConversation @relation(fields: [organizationId, conversationId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, conversationId, createdAt])
+}
+
+/// One AI task and its output (draft test cases, defect draft, regression pick ...).
+/// Output stays a draft until a person accepts items from it.
+model AIGeneration {
+  id             String             @id @default(uuid(7))
+  organizationId String
+  projectId      String
+  conversationId String?
+  requirementId  String?
+  kind           AiGenerationKind
+  status         AiGenerationStatus @default(PENDING)
+  title          String
+  input          Json               @default("{}")
+  output         Json?
+  itemsProduced  Int                @default(0)
+  itemsAccepted  Int                @default(0)
+  model          String?
+  promptVersion  String?
+  confidence     Float?
+  error          String?
+  /// Saved to the AI library by a user.
+  pinned         Boolean            @default(false)
+  savedAt        DateTime?          @db.Timestamptz
+  tags           String[]           @default([])
+  requestedById  String?
+  startedAt      DateTime?          @db.Timestamptz
+  completedAt    DateTime?          @db.Timestamptz
+  createdAt      DateTime           @default(now()) @db.Timestamptz
+  updatedAt      DateTime           @updatedAt @db.Timestamptz
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project         @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  conversation AIConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  requirement  Requirement?    @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  usage        AIUsage[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, projectId, createdAt])
+  @@index([organizationId, status])
+}
+
+/// One model call: tokens and cost, for quotas, billing and dashboards.
+model AIUsage {
+  id               String   @id @default(uuid(7))
+  organizationId   String
+  generationId     String?
+  userId           String?
+  feature          String
+  model            String
+  inputTokens      Int      @default(0)
+  outputTokens     Int      @default(0)
+  cacheReadTokens  Int      @default(0)
+  cacheWriteTokens Int      @default(0)
+  costMicroUsd     BigInt   @default(0)
+  latencyMs        Int?
+  stopReason       String?
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  updatedAt        DateTime @updatedAt @db.Timestamptz
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  generation   AIGeneration? @relation(fields: [generationId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+}
+
+// ============================================================== platform
+
+model Notification {
+  id             String           @id @default(uuid(7))
+  organizationId String
+  userId         String
+  type           NotificationType
+  title          String
+  body           String?
+  href           String?
   actorId        String?
-  actorType      ActorType    @default(USER)
+  entityType     String?
+  entityId       String?
+  readAt         DateTime?        @db.Timestamptz
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+  updatedAt      DateTime         @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, readAt, createdAt])
+}
+
+/// Append-only audit and activity feed.
+model ActivityLog {
+  id             String    @id @default(uuid(7))
+  organizationId String
+  projectId      String?
+  actorId        String?
+  actorType      ActorType @default(USER)
   action         String
   entityType     String
   entityId       String?
-  metadata       Json         @default("{}")
-  createdAt      DateTime     @default(now()) @db.Timestamptz
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  entityKey      String?
+  summary        String?
+  metadata       Json      @default("{}")
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, projectId, createdAt(sort: Desc)])
+  @@index([organizationId, entityType, entityId])
+}
+
+/// Connection to an external tool. Credentials are never stored here in plain text:
+/// `credentialsRef` points at a secret in the secret manager.
+model Integration {
+  id             String              @id @default(uuid(7))
+  organizationId String
+  provider       IntegrationProvider
+  name           String
+  status         IntegrationStatus   @default(DISCONNECTED)
+  config         Json                @default("{}")
+  credentialsRef String?
+  lastSyncAt     DateTime?           @db.Timestamptz
+  lastError      String?
+  createdById    String?
+  createdAt      DateTime            @default(now()) @db.Timestamptz
+  updatedAt      DateTime            @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider, name])
+}
+
+model Subscription {
+  id                   String             @id @default(uuid(7))
+  organizationId       String             @unique
+  plan                 PlanTier           @default(FREE)
+  status               SubscriptionStatus @default(ACTIVE)
+  seats                Int                @default(5)
+  aiCreditsMonthly     Int                @default(0)
+  stripeCustomerId     String?            @unique
+  stripeSubscriptionId String?            @unique
+  currentPeriodStart   DateTime?          @db.Timestamptz
+  currentPeriodEnd     DateTime?          @db.Timestamptz
+  cancelAtPeriodEnd    Boolean            @default(false)
+  createdAt            DateTime           @default(now()) @db.Timestamptz
+  updatedAt            DateTime           @updatedAt @db.Timestamptz
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoices     Invoice[]
+}
+
+model Invoice {
+  id              String        @id @default(uuid(7))
+  organizationId  String
+  subscriptionId  String?
+  number          String        @unique
+  status          InvoiceStatus @default(OPEN)
+  currency        String        @default("usd") @db.VarChar(3)
+  subtotalCents   Int
+  taxCents        Int           @default(0)
+  totalCents      Int
+  periodStart     DateTime?     @db.Timestamptz
+  periodEnd       DateTime?     @db.Timestamptz
+  issuedAt        DateTime      @default(now()) @db.Timestamptz
+  paidAt          DateTime?     @db.Timestamptz
+  stripeInvoiceId String?       @unique
+  hostedUrl       String?
+  createdAt       DateTime      @default(now()) @db.Timestamptz
+  updatedAt       DateTime      @updatedAt @db.Timestamptz
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, issuedAt(sort: Desc)])
 }

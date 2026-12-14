@@ -1,5 +1,7 @@
 # BugSense — Database Design
 
+> **Superseded by [DATABASE.md](DATABASE.md)**, which documents the schema as built. This draft is kept for the reasoning behind it.
+
 Status: Draft v0.1 for approval · Date: 2026-12-14 · PostgreSQL 17/18 · Prisma ORM 7.10.x
 
 ## 1. Principles

@@ -29,7 +29,7 @@ describe("scopeArgs", () => {
       data: { key: "PAY", organizationId: ORG_A },
     });
     expect(
-      scopeArgs("AuditLog", "createMany", { data: [{ action: "a" }, { action: "b" }] }, ORG_A),
+      scopeArgs("ActivityLog", "createMany", { data: [{ action: "a" }, { action: "b" }] }, ORG_A),
     ).toEqual({
       data: [
         { action: "a", organizationId: ORG_A },
