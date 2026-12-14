@@ -4,6 +4,7 @@ import { listRequirements } from "@/modules/requirements/queries"
 import { listTestCases } from "@/modules/test-cases/queries"
 import { listDefects } from "@/modules/defects/queries"
 import { listTestPlans } from "@/modules/test-plans/queries"
+import { listGenerations } from "@/modules/ai/queries"
 import type { ListParams } from "@/shared/types"
 import type { Defect, Requirement, RunStatus, TestCase, TestPlan } from "./types"
 
@@ -127,3 +128,26 @@ export function toTestPlan(project: string, p: TestPlanDto): TestPlan {
 }
 export const loadTestPlans = async (project?: string, params: ListParams = { limit: 200 }) =>
   (await acrossProjects((k) => listTestPlans(k, params), project)).map(({ project, item }) => toTestPlan(project, item))
+
+// ------------------------------------------------------------------ AI generations
+export async function loadGenerations(filters?: Record<string, string>) {
+  const rows = await acrossProjects((k) => listGenerations(k, { limit: 200, filters }))
+  return rows.map(({ project, item: g }) => ({
+    id: g.id,
+    project,
+    kind: lower(g.kind),
+    status: lower(g.status),
+    title: g.title,
+    requirement: g.requirement?.key ?? null,
+    produced: g.itemsProduced,
+    accepted: g.itemsAccepted,
+    model: g.model,
+    confidence: g.confidence,
+    pinned: g.pinned,
+    saved: g.saved,
+    tags: g.tags,
+    error: g.error,
+    by: g.requestedBy?.id ?? "",
+    at: new Date(g.savedAt && filters?.saved ? g.savedAt : g.createdAt).toISOString(),
+  }))
+}

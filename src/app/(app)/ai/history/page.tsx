@@ -1,8 +1,26 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
+import { ListSkeleton } from "@/components/patterns/detail-skeleton"
+import { getUsageSummary } from "@/modules/ai/queries"
+import { loadGenerations } from "../../_data/map"
 import { AiHistoryView } from "./view"
 
 export const metadata: Metadata = { title: "AI generation history" }
 
-export default function Page() {
-  return <AiHistoryView />
+async function Data({ searchParams }: { searchParams: Promise<{ open?: string }> }) {
+  const [{ open }, rows, usage] = await Promise.all([
+    searchParams,
+    loadGenerations(),
+    // Usage totals are only for people who can see AI spend.
+    getUsageSummary().catch(() => null),
+  ])
+  return <AiHistoryView initial={rows} tokens={usage ? usage.inputTokens + usage.outputTokens : null} openId={open ?? null} />
+}
+
+export default function Page({ searchParams }: { searchParams: Promise<{ open?: string }> }) {
+  return (
+    <Suspense fallback={<ListSkeleton title="Generation history" />}>
+      <Data searchParams={searchParams} />
+    </Suspense>
+  )
 }

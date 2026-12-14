@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "My tasks" }
 /** The backend's hrefs follow its own route plan; map each task to this app's pages. */
 function hrefFor(t: Awaited<ReturnType<typeof getMyTasks>>["items"][number]) {
   if (t.kind === "defect") return `/defects/${t.id}`
-  if (t.kind === "ai_review") return `/ai/history?open=${t.id}`
+  if (t.kind === "ai_review") return `/ai/studio?project=${t.projectKey}&gen=${t.id}`
   const run = /\/runs\/([^/]+)\//.exec(t.href)?.[1]
   const caseKey = /^Execute ([A-Z0-9]+-[A-Z]+-\d+)/.exec(t.title)?.[1]
   return `/test-execution?${run ? `run=${run}` : ""}${caseKey ? `&case=${caseKey}` : ""}`

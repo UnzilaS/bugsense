@@ -4,6 +4,7 @@ import { getRequirement } from "@/modules/requirements/queries"
 import { getTestCase, listTestCases } from "@/modules/test-cases/queries"
 import { getTestPlan } from "@/modules/test-plans/queries"
 import { getExecution } from "@/modules/test-runs/queries"
+import { getGeneration } from "@/modules/ai/queries"
 import { AppError } from "@/core/errors"
 import type { ActionResult } from "@/shared/types"
 import { projectOf } from "./keys"
@@ -111,4 +112,47 @@ export async function executionDetail(executionId: string) {
       can: e.can,
     }
   })
+}
+export async function generationDetail(projectKey: string, generationId: string) {
+  return wrap(async () => {
+    const g = await getGeneration(projectKey, generationId)
+    return JSON.parse(JSON.stringify({ ...g, project: projectKey })) as GenerationDetail
+  })
+}
+
+export type DraftItem = {
+  title: string
+  preconditions?: string | null
+  testData?: string | null
+  type: string
+  priority: string
+  automation: string
+  steps: { action: string; expectedResult?: string | null; testData?: string | null }[]
+  tags: string[]
+  rationale?: string
+  acceptedKey?: string
+  rejected?: boolean
+}
+
+export type GenerationDetail = {
+  id: string
+  project: string
+  kind: string
+  status: string
+  title: string
+  requirement: { key: string; title: string } | null
+  itemsProduced: number
+  itemsAccepted: number
+  model: string | null
+  confidence: number | null
+  pinned: boolean
+  saved: boolean
+  tags: string[]
+  error: string | null
+  requestedBy: { id: string; name: string } | null
+  createdAt: string
+  completedAt: string | null
+  input: { instructions?: string | null; count?: number | null } | null
+  output: unknown
+  can: Record<string, boolean>
 }
