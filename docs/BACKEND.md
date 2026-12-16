@@ -61,7 +61,7 @@ Detail DTOs include a `can` map (for example `can["defect:triage"]`) so the UI c
 - Error: `{ "error": { "code", "message", "fieldErrors"? } }`.
 - Path parameters win over body fields, so a body cannot redirect a write to another project.
 - Lists accept `?q=`, `?limit=` (max 200), `?cursor=`, `?sort=field:asc,field2:desc`, and any other key as a filter (`?status=NEW,TRIAGED&severity=CRITICAL`). Unknown sort fields are ignored.
-- Organization: Clerk's active organization; without Clerk, the `x-bugsense-org` header or cookie (slug or id); otherwise the caller's first organization.
+- Organization: the `x-bugsense-org` header (slug or id; refused with 403 if the caller isn't a member), then the workspace-switcher cookie, then Clerk's active organization, then the caller's first organization.
 
 | Code | HTTP | When |
 | --- | --- | --- |
@@ -79,6 +79,9 @@ Database errors are translated (unique → 409, missing → 404, bad reference �
 ## 3. Authentication
 
 - **Production:** Clerk. `proxy.ts` runs `clerkMiddleware()` when `CLERK_SECRET_KEY` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` are set. Users and organizations are mirrored by the webhook at `POST /api/webhooks/clerk` (verify with `CLERK_WEBHOOK_SIGNING_SECRET`). If a signed-in user arrives before the webhook, they are created just in time from Clerk's API. Clerk roles map `org:admin` → ADMIN, `org:member` → MEMBER, `org:owner` → OWNER, anything else → VIEWER; the person who creates an organization becomes its OWNER.
+- **Roles.** Our database is the source of truth; Clerk only mirrors membership. Super Admin is `User.isSuperAdmin` (grant with `npm run super-admin -- grant <email>`): they can open any workspace as an Admin and every visit is written to its audit log. Organization Admin is org role OWNER or ADMIN. QA Lead, QA Engineer, Developer, Product and Viewer are workspace-wide project roles stored on `OrganizationMembership.defaultProjectRole`; a `ProjectMembership` row overrides it for one project. "Member (project access only)" has no default and sees only projects they are added to. See `src/core/rbac/workspace-roles.ts`.
+- **Screens.** Custom Clerk flows (no Clerk UI): `/sign-in` (with email-code device check, TOTP, backup codes), `/sign-up` (email code verification), `/forgot-password`, `/accept-invitation` (Clerk invitation tickets), `/sso-callback` (Google), and the 7-step `/onboarding`. Settings → Personal → Security changes the password and lists or signs out sessions.
+- **Clerk instance settings this relies on:** Organizations on, `force_organization_selection` off (our onboarding creates the workspace), email code verification at sign-up. Dev instance limit: 5 members per organization.
 - **Local development without Clerk:** set `AUTH_DEV_USER_EMAIL=maya@acme.dev` (any seeded user) and run `npm run dev`. The env check refuses this variable when `NODE_ENV=production`, and the identity code ignores it in production too. With neither Clerk nor a dev user, every API call returns 401.
 - Credentials (`DATABASE_URL`, Clerk keys, `ANTHROPIC_API_KEY`) are read only on the server through `src/env.ts`; none is exposed to the browser or returned in API errors.
 
@@ -92,7 +95,7 @@ Everything in the table below reads and writes the database, with authorization 
 
 ## 5. Tests
 
-`npm test` runs 66 tests: unit tests for the defect workflow, execution status, pagination, error mapping, the route wrapper and Clerk mapping; integration tests (need `DATABASE_URL`) for tenant scoping, projects, the whole QA lifecycle (requirement → case → plan → run → execution → defect → regression → AI review → notifications, tasks, analytics) and the REST API (401/403/404/422, cross-organization access by known IDs, role checks, secret rejection, unsigned webhooks).
+`npm run e2e` runs the Playwright journeys against the Clerk development instance (`e2e/`: sign-up with email verification, onboarding, sign-out, sign-in, password reset, invite and accept, Viewer/Developer limits, cross-workspace refusal, member removal); test users use `+clerk_test` emails and are deleted afterwards. `npm test` runs 68 tests: unit tests for the defect workflow, execution status, pagination, error mapping, the route wrapper and Clerk mapping; integration tests (need `DATABASE_URL`) for tenant scoping, projects, the whole QA lifecycle (requirement → case → plan → run → execution → defect → regression → AI review → notifications, tasks, analytics) and the REST API (401/403/404/422, cross-organization access by known IDs, role checks, secret rejection, unsigned webhooks).
 
 ## 6. REST endpoints
 
@@ -196,5 +199,5 @@ Found while wiring the frontend. None of these exist in the API today:
 - Defect attachment upload (bytes to storage); test case import; single-case ad-hoc runs; a flaky-case list.
 - Stored execution reports and report schedules.
 - Integration OAuth flows and webhook test-send.
-- Billing portal and plan changes (Stripe); profile editing, workspace delete and ownership transfer (Clerk).
+- Billing portal and plan changes (Stripe); workspace delete and ownership transfer.
 - `getMyTasks` links use `/projects/:key/...` paths; the frontend remaps them to its own routes.

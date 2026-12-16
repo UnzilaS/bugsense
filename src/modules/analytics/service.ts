@@ -1,7 +1,6 @@
 import "server-only";
 import type { ServiceContext } from "@/server/auth/session";
-import { requireProject } from "@/server/auth/authorize";
-import { can } from "@/core/rbac/permissions";
+import { requireProject, seesAllProjects } from "@/server/auth/authorize";
 import { projectStats, projectWhere } from "@/modules/projects/repository";
 
 const DAY = 86_400_000;
@@ -102,7 +101,7 @@ export async function getProjectAnalytics(ctx: ServiceContext, projectKey: strin
 
 /** Organization dashboard: one card per visible project plus org totals. */
 export async function getOrgDashboard(ctx: ServiceContext) {
-  const seeAll = can({ orgRole: ctx.actor.orgRole }, "org:manage_settings");
+  const seeAll = seesAllProjects(ctx);
   const projects = await ctx.db.project.findMany({
     where: projectWhere(ctx.actor.userId, seeAll),
     orderBy: { name: "asc" },

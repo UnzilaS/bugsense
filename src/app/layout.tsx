@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next"
 import { Inter, Geist, JetBrains_Mono } from "next/font/google"
+import { ClerkProvider } from "@clerk/nextjs"
 import { Providers } from "@/components/providers"
 import "./globals.css"
 
@@ -19,6 +20,9 @@ export const viewport: Viewport = {
   ],
 }
 
+// Clerk runs only when both keys are set; otherwise the development login is used.
+const clerkEnabled = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY)
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -27,7 +31,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${inter.variable} ${geist.variable} ${jetbrains.variable} h-full antialiased`}
     >
       <body className="min-h-full">
-        <Providers>{children}</Providers>
+        {clerkEnabled ? (
+          <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" afterSignOutUrl="/sign-in">
+            <Providers clerkEnabled>{children}</Providers>
+          </ClerkProvider>
+        ) : (
+          <Providers clerkEnabled={false}>{children}</Providers>
+        )}
       </body>
     </html>
   )

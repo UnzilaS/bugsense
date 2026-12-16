@@ -26,7 +26,7 @@ export function countOwners(db: TenantDb) {
 export function userOrganizations(userId: string) {
   return prisma.organizationMembership.findMany({
     where: { userId, status: "ACTIVE", organization: { deletedAt: null } },
-    select: { role: true, organization: { select: { id: true, name: true, slug: true } } },
+    select: { role: true, organization: { select: { id: true, name: true, slug: true, clerkOrgId: true } } },
     orderBy: { createdAt: "asc" },
   });
 }
@@ -34,6 +34,6 @@ export function userOrganizations(userId: string) {
 export function getOrganization(organizationId: string) {
   return prisma.organization.findUniqueOrThrow({
     where: { id: organizationId },
-    select: { id: true, name: true, slug: true, settings: true, aiMonthlyTokenBudget: true, createdAt: true },
+    select: { id: true, name: true, slug: true, clerkOrgId: true, settings: true, aiMonthlyTokenBudget: true, createdAt: true },
   });
 }

@@ -21,6 +21,8 @@ import { formatDate } from "@/lib/format"
 import { firstErrors } from "@/lib/action-client"
 import { updateOrganizationAction } from "@/modules/organization/actions"
 import type { Can } from "@/shared/types"
+import type { OrgProfile, TestingPreferences } from "@/modules/organization/schemas"
+import { CADENCES, INDUSTRIES, METHODOLOGIES, PLATFORMS, PRIORITIES, TEAM_SIZES } from "@/components/workspace/options"
 
 type CustomField = { id: string; name: string; type: string; entity: string; required: boolean }
 
@@ -33,6 +35,8 @@ export type OrgSettings = {
   aiEnabled?: boolean
   aiTraining?: boolean
   customFields?: CustomField[]
+  profile?: OrgProfile
+  testing?: TestingPreferences
 }
 
 const defaults: Required<OrgSettings> = {
@@ -43,6 +47,8 @@ const defaults: Required<OrgSettings> = {
   aiEnabled: true,
   aiTraining: false,
   customFields: [],
+  profile: {},
+  testing: { methodologies: [], frameworks: [], platforms: [], defaultPriority: "MEDIUM", aiAssist: true },
 }
 
 export function WorkspaceSettingsView({ org, can }: { org: { name: string; slug: string; createdAt: string; settings: OrgSettings }; can: Can }) {
@@ -72,8 +78,15 @@ export function WorkspaceSettingsView({ org, can }: { org: { name: string; slug:
       return
     }
     setSaving(true)
-    const { name, slug, ...settings } = form
-    const res = await updateOrganizationAction({ name: name.trim(), slug, settings: { ...org.settings, ...settings } })
+    const { name, slug, profile, testing, ...settings } = form
+    const website = profile.website?.trim() ?? ""
+    if (website && !/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(website)) {
+      setErrors({ website: "Use a full URL, like https://acme.com" })
+      setSaving(false)
+      toast.error("Fix the highlighted fields first")
+      return
+    }
+    const res = await updateOrganizationAction({ name: name.trim(), slug, settings: { ...org.settings, ...settings }, profile: { ...profile, website }, testing })
     setSaving(false)
     if (!res.ok) {
       setErrors(firstErrors(res.error.fieldErrors))
@@ -120,6 +133,23 @@ export function WorkspaceSettingsView({ org, can }: { org: { name: string; slug:
                     <Input id="ws-slug" value={form.slug} aria-invalid={!!slugError} onChange={(e) => { setErrors((x) => ({ ...x, slug: "" })); set("slug", e.target.value.toLowerCase()) }} className="font-mono" />
                   </Field>
                 </div>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Field label="Industry" htmlFor="ws-industry" optional>
+                    <Select value={form.profile.industry ?? ""} onValueChange={(v) => set("profile", { ...form.profile, industry: v })} disabled={!editable}>
+                      <SelectTrigger id="ws-industry" className="w-full"><SelectValue placeholder="Choose" /></SelectTrigger>
+                      <SelectContent>{INDUSTRIES.map((i) => <SelectItem key={i} value={i}>{i}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Team size" htmlFor="ws-size" optional>
+                    <Select value={form.profile.size ?? ""} onValueChange={(v) => set("profile", { ...form.profile, size: v as OrgProfile["size"] })} disabled={!editable}>
+                      <SelectTrigger id="ws-size" className="w-full"><SelectValue placeholder="Choose" /></SelectTrigger>
+                      <SelectContent>{TEAM_SIZES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Website" htmlFor="ws-web" optional error={errors.website || undefined}>
+                    <Input id="ws-web" type="url" placeholder="https://acme.com" value={form.profile.website ?? ""} aria-invalid={!!errors.website} onChange={(e) => { setErrors((x) => ({ ...x, website: "" })); set("profile", { ...form.profile, website: e.target.value }) }} />
+                  </Field>
+                </div>
                 <Field label="Description" htmlFor="ws-desc" optional>
                   <Textarea id="ws-desc" value={form.description} onChange={(e) => set("description", e.target.value)} />
                 </Field>
@@ -142,6 +172,43 @@ export function WorkspaceSettingsView({ org, can }: { org: { name: string; slug:
           </TabsContent>
 
           <TabsContent value="testing" className="flex max-w-3xl flex-col gap-4">
+            <Card>
+              <CardHeader><CardTitle>Testing preferences</CardTitle><CardDescription>Used for project defaults, templates and AI suggestions</CardDescription></CardHeader>
+              <CardContent className="grid gap-5">
+                <div className="flex flex-col gap-2">
+                  <span className="text-body-sm font-medium">Testing approaches</span>
+                  <div className="flex flex-wrap gap-2">
+                    {METHODOLOGIES.map((m) => {
+                      const on = form.testing.methodologies.includes(m.value)
+                      return <Button key={m.value} type="button" size="sm" variant={on ? "soft" : "outline"} aria-pressed={on} onClick={() => set("testing", { ...form.testing, methodologies: on ? form.testing.methodologies.filter((x) => x !== m.value) : [...form.testing.methodologies, m.value] })}>{m.label}</Button>
+                    })}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <span className="text-body-sm font-medium">Platforms</span>
+                  <div className="flex flex-wrap gap-2">
+                    {PLATFORMS.map((m) => {
+                      const on = form.testing.platforms.includes(m.value)
+                      return <Button key={m.value} type="button" size="sm" variant={on ? "soft" : "outline"} aria-pressed={on} onClick={() => set("testing", { ...form.testing, platforms: on ? form.testing.platforms.filter((x) => x !== m.value) : [...form.testing.platforms, m.value] })}>{m.label}</Button>
+                    })}
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Default priority" htmlFor="ws-prio">
+                    <Select value={form.testing.defaultPriority} onValueChange={(v) => set("testing", { ...form.testing, defaultPriority: v as TestingPreferences["defaultPriority"] })} disabled={!editable}>
+                      <SelectTrigger id="ws-prio" className="w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>{PRIORITIES.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Release cadence" htmlFor="ws-cad" optional>
+                    <Select value={form.testing.releaseCadence ?? ""} onValueChange={(v) => set("testing", { ...form.testing, releaseCadence: v as TestingPreferences["releaseCadence"] })} disabled={!editable}>
+                      <SelectTrigger id="ws-cad" className="w-full"><SelectValue placeholder="Choose" /></SelectTrigger>
+                      <SelectContent>{CADENCES.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </Field>
+                </div>
+              </CardContent>
+            </Card>
             <Card>
               <CardHeader><CardTitle>Test management</CardTitle><CardDescription>Workspace defaults</CardDescription></CardHeader>
               <CardContent className="grid gap-4">
@@ -194,7 +261,7 @@ export function WorkspaceSettingsView({ org, can }: { org: { name: string; slug:
             <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-4" /> Authentication</CardTitle></CardHeader>
             <CardContent className="flex items-start gap-3 text-body-sm text-muted-foreground">
               <Lock className="mt-0.5 size-4 shrink-0" />
-              <p>Sign-in, two-factor authentication, single sign-on and session length are managed by the identity provider (Clerk). They appear here once Clerk is connected for this workspace.</p>
+              <p>Sign-in, email verification, password resets and sessions run on Clerk. Each person manages their password and signed-in devices under Personal settings → Security. Roles and permissions are checked by BugSense on every request.</p>
             </CardContent>
           </Card>
         </TabsContent>

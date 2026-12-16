@@ -11,11 +11,14 @@ import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageHeader, Field, UserAvatar } from "@/components/patterns/primitives"
-import { useWorkspace, orgRoleLabel } from "@/components/shell/workspace"
+import { useWorkspace } from "@/components/shell/workspace"
+import { useClerkEnabled } from "@/components/providers"
+import { AccountSecurity, ProfileNameForm } from "@/components/auth/account-security"
 
 export function PersonalSettingsView() {
   const { theme, setTheme } = useTheme()
-  const { me, org, role } = useWorkspace()
+  const { me, org, roleLabel } = useWorkspace()
+  const clerkEnabled = useClerkEnabled()
   const [mounted, setMounted] = React.useState(false)
   React.useEffect(() => setMounted(true), []) // eslint-disable-line react-hooks/set-state-in-effect
 
@@ -40,14 +43,20 @@ export function PersonalSettingsView() {
                 <UserAvatar user={me} size="lg" />
                 <div className="flex flex-col">
                   <span className="text-body font-medium text-foreground">{me.name}</span>
-                  <span className="flex items-center gap-2 text-caption text-muted-foreground">{orgRoleLabel[role]} in {org.name}{me.title && <> · {me.title}</>}</span>
+                  <span className="flex items-center gap-2 text-caption text-muted-foreground">{roleLabel} in {org.name}{me.title && <> · {me.title}</>}</span>
                 </div>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Full name" htmlFor="me-name"><Input id="me-name" value={me.name} readOnly /></Field>
-                <Field label="Email" htmlFor="me-email"><Input id="me-email" type="email" value={me.email} readOnly /></Field>
-              </div>
-              <p className="flex items-start gap-2 text-caption text-muted-foreground"><Lock className="mt-0.5 size-3.5 shrink-0" /> Profile editing arrives with Clerk sign-in, which keeps your name and email in sync across workspaces.</p>
+              {clerkEnabled ? (
+                <ProfileNameForm />
+              ) : (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Full name" htmlFor="me-name"><Input id="me-name" value={me.name} readOnly /></Field>
+                    <Field label="Email" htmlFor="me-email"><Input id="me-email" type="email" value={me.email} readOnly /></Field>
+                  </div>
+                  <p className="flex items-start gap-2 text-caption text-muted-foreground"><Lock className="mt-0.5 size-3.5 shrink-0" /> Profile editing needs Clerk sign-in, which keeps your name in sync across workspaces.</p>
+                </>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -76,15 +85,17 @@ export function PersonalSettingsView() {
         </TabsContent>
 
         <TabsContent value="security" className="flex max-w-3xl flex-col gap-4">
+          {clerkEnabled ? <AccountSecurity /> : (
           <Card>
             <CardHeader><CardTitle className="flex items-center gap-2"><ShieldCheck className="size-4" /> Sign-in and sessions</CardTitle></CardHeader>
             <CardContent className="grid gap-3 text-body-sm text-muted-foreground">
-              <p>Password, two-factor authentication and active sessions are handled by the sign-in provider (Clerk). Once Clerk is connected you can manage them here.</p>
+              <p>Password and active sessions are managed through Clerk. Add Clerk keys to manage them here.</p>
               {process.env.NODE_ENV !== "production" && (
                 <p className="flex items-center gap-2"><Badge variant="warning">Development</Badge> You’re signed in with the local development login as {me.email}.</p>
               )}
             </CardContent>
           </Card>
+          )}
         </TabsContent>
       </Tabs>
     </div>

@@ -6,15 +6,24 @@ import { MotionConfig } from "motion/react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Toaster } from "@/components/ui/sonner"
 
-export function Providers({ children }: { children: React.ReactNode }) {
+const ClerkEnabledContext = React.createContext(false)
+
+/** True when Clerk is configured (both keys set). Without it, the development login is used. */
+export function useClerkEnabled() {
+  return React.useContext(ClerkEnabledContext)
+}
+
+export function Providers({ children, clerkEnabled }: { children: React.ReactNode; clerkEnabled: boolean }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-      <MotionConfig reducedMotion="user">
-        <TooltipProvider>
-          {children}
-          <Toaster position="bottom-right" />
-        </TooltipProvider>
-      </MotionConfig>
-    </ThemeProvider>
+    <ClerkEnabledContext.Provider value={clerkEnabled}>
+      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
+        <MotionConfig reducedMotion="user">
+          <TooltipProvider>
+            {children}
+            <Toaster position="bottom-right" />
+          </TooltipProvider>
+        </MotionConfig>
+      </ThemeProvider>
+    </ClerkEnabledContext.Provider>
   )
 }

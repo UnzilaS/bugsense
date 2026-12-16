@@ -239,16 +239,18 @@ enum CounterEntity {
 
 /// Global identity (not tenant-scoped). Mirror of the Clerk user, synced by webhook.
 model User {
-  id          String    @id @default(uuid(7))
-  clerkUserId String?   @unique
-  email       String    @unique
-  name        String
-  title       String?
-  avatarUrl   String?
-  timezone    String    @default("UTC")
-  lastSeenAt  DateTime? @db.Timestamptz
-  createdAt   DateTime  @default(now()) @db.Timestamptz
-  updatedAt   DateTime  @updatedAt @db.Timestamptz
+  id           String    @id @default(uuid(7))
+  clerkUserId  String?   @unique
+  email        String    @unique
+  name         String
+  title        String?
+  avatarUrl    String?
+  timezone     String    @default("UTC")
+  /// Platform operator (BugSense staff). Never granted through the app; see scripts/grant-super-admin.ts.
+  isSuperAdmin Boolean   @default(false)
+  lastSeenAt   DateTime? @db.Timestamptz
+  createdAt    DateTime  @default(now()) @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @db.Timestamptz
 
   memberships        OrganizationMembership[]
   projectMemberships ProjectMembership[]
@@ -301,14 +303,16 @@ model Organization {
 }
 
 model OrganizationMembership {
-  id             String           @id @default(uuid(7))
-  organizationId String
-  userId         String
-  role           OrgRole          @default(MEMBER)
-  status         MembershipStatus @default(ACTIVE)
-  invitedById    String?
-  createdAt      DateTime         @default(now()) @db.Timestamptz
-  updatedAt      DateTime         @updatedAt @db.Timestamptz
+  id                 String           @id @default(uuid(7))
+  organizationId     String
+  userId             String
+  role               OrgRole          @default(MEMBER)
+  /// Workspace-wide role in every project (QA Lead, QA Engineer, Developer, Viewer). A ProjectMembership row overrides it.
+  defaultProjectRole ProjectRole?
+  status             MembershipStatus @default(ACTIVE)
+  invitedById        String?
+  createdAt          DateTime         @default(now()) @db.Timestamptz
+  updatedAt          DateTime         @updatedAt @db.Timestamptz
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)

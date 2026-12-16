@@ -43,6 +43,7 @@ import {
 import { Logo } from "@/components/brand/logo"
 import { UserAvatar } from "@/components/patterns/primitives"
 import { useWorkspace } from "./workspace"
+import { useAuthActions } from "@/components/auth/auth-actions"
 import { allNavItems } from "./nav-config"
 import { SidebarNav } from "./app-sidebar"
 import { NotificationCenter } from "./notification-center"
@@ -118,6 +119,7 @@ function ThemeToggle() {
 
 function UserMenu() {
   const router = useRouter()
+  const { signOut } = useAuthActions()
   const { setShortcutsOpen } = useShell()
   const { me: currentUser } = useWorkspace()
   return (
@@ -163,7 +165,7 @@ function UserMenu() {
           <HelpCircle /> Help & docs
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={() => toast("Sign-out is wired up when authentication ships")}>
+        <DropdownMenuItem variant="destructive" onSelect={() => void signOut()}>
           <LogOut /> Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>

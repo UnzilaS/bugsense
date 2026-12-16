@@ -1,6 +1,6 @@
 import "server-only";
 import type { ServiceContext } from "@/server/auth/session";
-import { authorize, canMap, requireProject } from "@/server/auth/authorize";
+import { authorize, canMap, requireProject, seesAllProjects } from "@/server/auth/authorize";
 import { logActivity } from "@/server/activity";
 import { assertOrgMembers, userRefs } from "@/server/users";
 import { filterList, orderByFrom, pageWindow, toPage } from "@/server/db/pagination";
@@ -37,7 +37,7 @@ function health(stats: ProjectStats) {
 
 export async function listProjects(ctx: ServiceContext, params: ListParams = {}) {
   authorize(ctx, "org:view");
-  const seeAll = ctx.actor.orgRole === "OWNER" || ctx.actor.orgRole === "ADMIN";
+  const seeAll = seesAllProjects(ctx);
   const where = projectWhere(ctx.actor.userId, seeAll, params.q, filterList(params.filters?.status));
   const { skip, take } = pageWindow(params);
   const orderBy = orderByFrom(params.sort, ["name", "key", "updatedAt", "createdAt"], [{ name: "asc" }]);

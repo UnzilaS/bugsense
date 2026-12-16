@@ -9,6 +9,15 @@ export type ProjectAccess = {
   projectRole?: ProjectRole;
 };
 
+/**
+ * True when the actor can see every project in the organization: Owners, Admins,
+ * and members with a workspace-wide project role. Everyone else sees only the
+ * projects they were added to.
+ */
+export function seesAllProjects(ctx: ServiceContext) {
+  return ctx.actor.orgRole === "OWNER" || ctx.actor.orgRole === "ADMIN" || !!ctx.actor.defaultProjectRole;
+}
+
 /** Org-level check. */
 export function authorize(ctx: ServiceContext, permission: Permission, projectRole?: ProjectRole) {
   if (!can({ orgRole: ctx.actor.orgRole, projectRole }, permission)) throw new ForbiddenError();
@@ -32,7 +41,8 @@ export async function requireProject(
     where: { projectId: project.id, userId: ctx.actor.userId },
     select: { role: true },
   });
-  const projectRole = membership?.role;
+  // A per-project role wins; otherwise the workspace-wide role applies.
+  const projectRole = membership?.role ?? ctx.actor.defaultProjectRole ?? undefined;
   const isOrgAdmin = ctx.actor.orgRole === "OWNER" || ctx.actor.orgRole === "ADMIN";
   if (!isOrgAdmin && !projectRole) throw new NotFoundError("Project");
   authorize(ctx, permission, projectRole);

@@ -127,16 +127,18 @@ export async function upsertMembership(m: ClerkMembershipData) {
     });
   }
   if (!user) return null;
-  const role = mapClerkRole(m.role);
   const existing = await prisma.organizationMembership.findUnique({
     where: { organizationId_userId: { organizationId: org.id, userId: user.id } },
   });
-  // Never demote an owner from a Clerk event that only knows "admin".
-  const keepOwner = existing?.role === "OWNER" && role === "ADMIN";
-  return prisma.organizationMembership.upsert({
-    where: { organizationId_userId: { organizationId: org.id, userId: user.id } },
-    update: { role: keepOwner ? "OWNER" : role, status: "ACTIVE" },
-    create: { organizationId: org.id, userId: user.id, role },
+  // Our database decides roles. A membership we already know about (an invite sent
+  // from BugSense, or an earlier member) keeps its role; Clerk only confirms that the
+  // person joined. Clerk's role is used only for people added outside BugSense.
+  if (existing) {
+    if (existing.status === "ACTIVE") return existing;
+    return prisma.organizationMembership.update({ where: { id: existing.id }, data: { status: "ACTIVE" } });
+  }
+  return prisma.organizationMembership.create({
+    data: { organizationId: org.id, userId: user.id, role: mapClerkRole(m.role) },
   });
 }
 
@@ -150,4 +152,29 @@ export async function removeMembership(m: ClerkMembershipData) {
     where: { organizationId: org.id, userId: user.id },
     data: { status: "DEACTIVATED" },
   });
+}
+
+/**
+ * Bring a user's memberships in line with Clerk right now, without waiting for the
+ * webhook (which cannot reach a laptop in local development). Called when a signed-in
+ * user's active Clerk organization, or any organization at all, is missing locally,
+ * for example just after they accept an invitation.
+ */
+export async function syncMembershipsFromClerk(clerkUserId: string) {
+  const { clerkMembershipsOf } = await import("./clerk-admin");
+  const memberships = await clerkMembershipsOf(clerkUserId);
+  for (const m of memberships) {
+    await upsertMembership({
+      role: m.role,
+      organization: { id: m.organization.id, name: m.organization.name, slug: m.organization.slug },
+      public_user_data: {
+        user_id: clerkUserId,
+        first_name: m.publicUserData?.firstName,
+        last_name: m.publicUserData?.lastName,
+        identifier: m.publicUserData?.identifier,
+        image_url: m.publicUserData?.imageUrl,
+      },
+    });
+  }
+  return memberships.length;
 }

@@ -24,7 +24,7 @@ import { Progress } from "@/components/ui/progress"
 import { navGroups, type NavItem } from "./nav-config"
 import { useShell } from "./shell-provider"
 import { orgRoleLabel, useWorkspace, colorFor } from "./workspace"
-import { toast } from "sonner"
+import { useAuthActions } from "@/components/auth/auth-actions"
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/")
@@ -91,14 +91,9 @@ function NavLink({ item, collapsed, onNavigate }: { item: NavItem; collapsed: bo
 }
 
 function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
-  const { org, organizations, role } = useWorkspace()
+  const { org, organizations, roleLabel } = useWorkspace()
   const router = useRouter()
-  const switchTo = (slug: string, name: string) => {
-    setOrgCookie(slug)
-    toast.success(`Switched to ${name}`)
-    router.push("/dashboard")
-    router.refresh()
-  }
+  const { switchWorkspace } = useAuthActions()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -114,7 +109,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
             <>
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-body-sm font-semibold text-foreground">{org.name}</span>
-                <span className="truncate text-caption text-muted-foreground">{orgRoleLabel[role]}</span>
+                <span className="truncate text-caption text-muted-foreground">{roleLabel}</span>
               </span>
               <ChevronsUpDown className="ml-auto size-3.5 text-muted-foreground" />
             </>
@@ -124,24 +119,21 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
       <DropdownMenuContent align="start" side={collapsed ? "right" : "bottom"} className="w-60">
         <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
         {organizations.map((w) => (
-          <DropdownMenuItem key={w.id} onSelect={() => w.id !== org.id && switchTo(w.slug, w.name)}>
+          <DropdownMenuItem key={w.id} onSelect={() => { if (w.id !== org.id) void switchWorkspace(w) }}>
             <span className="size-4 rounded-[5px]" style={{ background: colorFor(w.id) }} />
             <span className="flex-1 truncate">{w.name}</span>
             {org.id === w.id ? <Check className="size-3.5" /> : <DropdownMenuShortcut>{orgRoleLabel[w.role]}</DropdownMenuShortcut>}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => toast("New workspaces are created when you sign up with Clerk", { description: "Organization creation lands with the Clerk sign-in flow." })}>
+        <DropdownMenuItem onSelect={() => router.push("/onboarding?new=1")}>
           <Plus /> Create workspace
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
 }
-/** The server picks the organization from this cookie (see server/auth/session.ts). */
-function setOrgCookie(slug: string) {
-  document.cookie = `x-bugsense-org=${encodeURIComponent(slug)}; path=/; max-age=31536000; samesite=lax`
-}
+
 
 export function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   return (

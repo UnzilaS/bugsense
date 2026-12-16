@@ -23,12 +23,12 @@ import {
   FolderKanban,
   LogOut,
 } from "lucide-react"
-import { toast } from "sonner"
 
 import { Kbd } from "@/components/ui/kbd"
 import { allNavItems } from "./nav-config"
 import { useShell } from "./shell-provider"
 import { useWorkspace } from "./workspace"
+import { useAuthActions } from "@/components/auth/auth-actions"
 import { searchWorkspace, type SearchHit } from "@/app/(app)/_data/search"
 
 function Item({
@@ -88,6 +88,7 @@ export function CommandPalette() {
   const router = useRouter()
   const [query, setQuery] = React.useState("")
   const { projects } = useWorkspace()
+  const { signOut } = useAuthActions()
   const [hits, setHits] = React.useState<{ q: string; items: SearchHit[] }>({ q: "", items: [] })
   React.useEffect(() => {
     const q = query.trim()
@@ -216,7 +217,7 @@ export function CommandPalette() {
                   <Item value="keyboard shortcuts help" onSelect={() => run(() => setShortcutsOpen(true))} shortcut={["?"]}>
                     <Keyboard /> Keyboard shortcuts
                   </Item>
-                  <Item value="sign out log out" onSelect={() => run(() => toast("Sign-out is wired up when authentication ships"))}>
+                  <Item value="sign out log out" onSelect={() => run(() => void signOut())}>
                     <LogOut /> Sign out
                   </Item>
                 </Group>

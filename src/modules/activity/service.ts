@@ -1,7 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { ServiceContext } from "@/server/auth/session";
-import { requireProject } from "@/server/auth/authorize";
+import { requireProject, seesAllProjects } from "@/server/auth/authorize";
 import { can } from "@/core/rbac/permissions";
 import { filterList, pageWindow, toPage } from "@/server/db/pagination";
 import { userRefs } from "@/server/users";
@@ -19,11 +19,10 @@ export async function listActivity(ctx: ServiceContext, params: ListParams = {})
   if (projectKey) {
     where.projectId = (await requireProject(ctx, projectKey)).project.id;
   } else if (!can({ orgRole: ctx.actor.orgRole }, "org:view_audit_log")) {
-    const mine = await ctx.db.projectMembership.findMany({
-      where: { userId: ctx.actor.userId },
-      select: { projectId: true },
-    });
-    where.projectId = { in: mine.map((m) => m.projectId) };
+    const mine = seesAllProjects(ctx)
+      ? await ctx.db.project.findMany({ where: { deletedAt: null }, select: { id: true } })
+      : (await ctx.db.projectMembership.findMany({ where: { userId: ctx.actor.userId }, select: { projectId: true } })).map((m) => ({ id: m.projectId }));
+    where.projectId = { in: mine.map((m) => m.id) };
   }
   const types = filterList(f.entityType);
   if (types) where.entityType = { in: types };

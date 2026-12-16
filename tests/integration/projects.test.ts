@@ -82,9 +82,9 @@ describe.skipIf(!hasDb)("projects + organization services", () => {
     const members = await organization.listMembers(owner);
     const owners = members.filter((m) => m.role === "OWNER");
     // orgB has two owners now (from the previous test and this one); demote one, then the other fails.
-    await organization.updateMember(owner, { membershipId: owners[0].membershipId, role: "ADMIN" });
+    await organization.updateMember(owner, { membershipId: owners[0].membershipId, role: "ORG_ADMIN" });
     await expect(
-      organization.updateMember(owner, { membershipId: owners[1].membershipId, role: "ADMIN" }),
+      organization.updateMember(owner, { membershipId: owners[1].membershipId, role: "ORG_ADMIN" }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });
